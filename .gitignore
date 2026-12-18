@@ -1,0 +1,48 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+.expo/
+out/
+web-build/
+apps/mobile/android/
+apps/mobile/ios/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Native / generated
+*.tsbuildinfo
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Testing
+coverage/
+.vitest/
+
+# Freebuff local state
+.freebuff/
+.superpowers/
+.planning/

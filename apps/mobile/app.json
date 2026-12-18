@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Pita",
+    "slug": "pita",
+    "scheme": "pita",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "bundleIdentifier": "com.pita.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.pita.app",
+      "edgeToEdgeEnabled": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true,
+          "enableFTS": true
+        }
+      ],
+      "expo-secure-store",
+      "./plugins/with-r8-keep-rules"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

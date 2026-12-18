@@ -1,0 +1,23 @@
+{
+  "name": "@pita/sync-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pita/shared-schema": "workspace:*"
+  },
+  "devDependencies": {
+    "drizzle-orm": "0.45.4",
+    "fast-check": "4.11.0",
+    "vitest": "5.1.2"
+  }
+}

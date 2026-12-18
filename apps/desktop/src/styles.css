@@ -1,0 +1,19 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    font-family: "SF Pro Text", "Geist Sans", "Helvetica Neue", "Switzer", system-ui, sans-serif;
+    background-color: #f4f6f3;
+    color: #14201b;
+    -webkit-font-smoothing: antialiased;
+  }
+}

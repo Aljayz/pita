@@ -1,0 +1,12 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# 7-day release quarantine (in minutes): new versions must be at least 7 days old.
+minimumReleaseAge: 10080
+
+# Block install lifecycle scripts. Add packages here only after review.
+allowBuilds: {}
+
+# Ignored build scripts are warned about, not fatal (all scripts stay blocked).
+strictDepBuilds: false
