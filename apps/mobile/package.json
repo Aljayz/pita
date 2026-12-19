@@ -8,7 +8,12 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "release:android:apk:local": "bash ./scripts/build-android-release.sh apk",
+    "release:android:aab:local": "bash ./scripts/build-android-release.sh aab",
+    "release:android:apk": "npx --yes eas-cli@latest build --platform android --profile preview --non-interactive",
+    "release:android:aab": "npx --yes eas-cli@latest build --platform android --profile production --non-interactive",
+    "release:ios": "npx --yes eas-cli@latest build --platform ios --profile production --non-interactive"
   },
   "dependencies": {
     "@pita/shared-schema": "workspace:*",
@@ -52,6 +57,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@babel/plugin-transform-react-jsx": "7.29.17",
     "@types/node": "22.20.8",
     "@types/react": "19.3.3",
     "babel-plugin-inline-import": "3.0.0",
