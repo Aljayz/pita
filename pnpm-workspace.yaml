@@ -5,6 +5,27 @@ packages:
 # 7-day release quarantine (in minutes): new versions must be at least 7 days old.
 minimumReleaseAge: 10080
 
+# Expo SDK 58 patch updates approved on 2026-12-19 (younger than 7 days).
+minimumReleaseAgeExclude:
+  - expo
+  - expo-server
+  - expo-modules-core
+  - expo-file-system
+  - expo-background-task
+  - expo-camera
+  - expo-notifications
+  - expo-router
+  - expo-sqlite
+  - expo-task-manager
+  - babel-preset-expo
+  - react-native-worklets
+  - noxcturnal
+  - "@noxcturnal/*"
+  - "@expo/cli"
+  - "@expo/metro-config"
+  - "@expo/metro-file-map"
+  - "@expo/router-server"
+
 # Block install lifecycle scripts. Add packages here only after review.
 allowBuilds: {}
 

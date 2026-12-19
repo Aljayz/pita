@@ -6,7 +6,7 @@
  * before React Native renders. This plugin appends the rules to the generated
  * android/app/proguard-rules.pro (idempotent across prebuilds).
  */
-const { withDangerousMod } = require("@expo/config-plugins");
+const { withDangerousMod } = require("expo/config-plugins");
 const fs = require("fs");
 const path = require("path");
 

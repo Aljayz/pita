@@ -6,14 +6,12 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.pita.app",
       "supportsTablet": true
     },
     "android": {
-      "package": "com.pita.app",
-      "edgeToEdgeEnabled": true
+      "package": "com.pita.app"
     },
     "web": {
       "bundler": "metro",
@@ -29,7 +27,8 @@
         }
       ],
       "expo-secure-store",
-      "./plugins/with-r8-keep-rules"
+      "./plugins/with-r8-keep-rules",
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true
