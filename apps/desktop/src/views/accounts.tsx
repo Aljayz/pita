@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Landmark, Plus, Wallet } from "lucide-react";
 import { contrastTextFor, logoFallbackFor } from "@pita/ui-tokens";
+import { plainError } from "@pita/ui-tokens";
 import { listAccounts, type AccountView } from "../api";
 import { AccountEditor } from "../components/account-editor";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
@@ -30,7 +31,7 @@ export function AccountsView({
     try {
       setAccounts(await listAccounts());
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load your accounts. Try again."));
     } finally {
       setLoading(false);
     }
@@ -62,7 +63,7 @@ export function AccountsView({
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-ink">Accounts</h1>
           <p className="mt-0.5 text-xs text-muted">
-            Banks, e-wallets, cash and credit accounts with native currency balances.
+            Banks, e-wallets, cash and credit accounts in their own currencies.
           </p>
         </div>
         <Button variant="primary" onClick={() => setEditorOpen(true)}>
@@ -106,8 +107,8 @@ export function AccountsView({
               {formatApproxBase(summary.baseTotal)}
             </div>
             <div className="mt-1 text-[11px] text-muted">
-              display-only {BASELINE_CURRENCY} baseline
-              {summary.missingRate ? " · some currencies skipped" : ""}
+              shown in {BASELINE_CURRENCY} for comparison
+              {summary.missingRate ? " · some currencies not converted" : ""}
             </div>
           </div>
         </div>
@@ -194,7 +195,7 @@ export function AccountsView({
                         ? "same currency"
                         : base !== null
                           ? formatMinor(base, BASELINE_CURRENCY)
-                          : "no display rate"}
+                          : "no exchange rate"}
                     </span>
                     <span>
                       {account.includeInNetWorth === 1 ? (

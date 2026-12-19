@@ -26,6 +26,7 @@ import {
   View,
 } from "react-native";
 import { formatMinor } from "@pita/shared-schema/currency";
+import { plainError } from "@pita/ui-tokens";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { BottomNav } from "../src/components/bottom-nav";
 import {
@@ -175,7 +176,7 @@ export default function TransactionsScreen() {
       }
     } catch (loadError) {
       if (current === requestId.current) {
-        setError(loadError instanceof Error ? loadError.message : String(loadError));
+        setError(plainError(loadError, "Could not load transactions. Try again."));
       }
     }
   }, [accountFilter, categoryFilter, deferredSearch, direction]);
@@ -213,7 +214,7 @@ export default function TransactionsScreen() {
         hasMore: next.hasMore,
       }));
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load more transactions. Try again."));
     } finally {
       setLoadingMore(false);
     }
@@ -238,7 +239,7 @@ export default function TransactionsScreen() {
     (item: TransactionListItem) => {
       Alert.alert(
         "Delete transaction?",
-        `"${item.title}" will be hidden and a deletion delta will be queued for sync.`,
+        `"${item.title}" will be removed. The change syncs to your other devices.`,
         [
           { text: "Cancel", style: "cancel" },
           {
@@ -460,7 +461,7 @@ export default function TransactionsScreen() {
               <Text className="text-center text-sm leading-5 text-muted">
                 {hasFilters
                   ? "Change or clear the filters to see more of your ledger."
-                  : "Log an expense or income entry. It saves offline and queues field-level sync deltas."}
+                  : "Add an expense or income entry. Pita saves it offline and syncs it when you connect."}
               </Text>
               {hasFilters ? (
                 <Pressable

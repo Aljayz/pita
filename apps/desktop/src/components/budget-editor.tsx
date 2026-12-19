@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { plainError } from "@pita/ui-tokens";
 import { createBudget, type CategoryView } from "../api";
 import { tryParseAmount } from "../format";
 import { Button, ErrorBanner, Field, Input, Modal, Select } from "./primitives";
@@ -99,7 +100,7 @@ export function BudgetEditor({
       return;
     }
     if (!currencyValid) {
-      setError("Currency must be a 3-letter ISO-4217 code, e.g. PHP or USD.");
+      setError("Enter a 3-letter currency code like PHP or USD.");
       return;
     }
     const parsedStartDay = periodType === "monthly" ? Number(startDay) : 1;
@@ -116,7 +117,7 @@ export function BudgetEditor({
       return;
     }
     if (envelopes.length === 0) {
-      setError("Add at least one category envelope.");
+      setError("Add at least one category limit.");
       return;
     }
 
@@ -125,7 +126,7 @@ export function BudgetEditor({
     let envelopeSum = 0;
     for (const [index, envelope] of envelopes.entries()) {
       if (!envelope.categoryId) {
-        setError(`Envelope ${index + 1} needs a category.`);
+        setError(`Category limit ${index + 1} needs a category.`);
         return;
       }
       if (seenCategories.has(envelope.categoryId)) {
@@ -135,16 +136,16 @@ export function BudgetEditor({
       seenCategories.add(envelope.categoryId);
       const parsedLimit = tryParseAmount(envelope.limitText, currency);
       if (!parsedLimit.ok) {
-        setError(`Envelope ${index + 1}: ${parsedLimit.error}`);
+        setError(`Category limit ${index + 1}: ${parsedLimit.error}`);
         return;
       }
       if (parsedLimit.minor < 0) {
-        setError(`Envelope ${index + 1} limit cannot be negative.`);
+        setError(`Category limit ${index + 1} cannot be negative.`);
         return;
       }
       const threshold = Number(envelope.thresholdText);
       if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
-        setError(`Envelope ${index + 1} alert threshold must be 1 to 100.`);
+        setError(`Category limit ${index + 1} alert percentage must be between 1 and 100.`);
         return;
       }
       envelopeSum += parsedLimit.minor;
@@ -155,7 +156,7 @@ export function BudgetEditor({
       });
     }
     if (parsedTotal && parsedTotal.ok && envelopeSum > parsedTotal.minor) {
-      setError("Envelope limits exceed the budget total limit.");
+      setError("Category limits add up to more than the total limit.");
       return;
     }
 
@@ -172,7 +173,7 @@ export function BudgetEditor({
       });
       onSaved("Budget created.");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the budget. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -182,7 +183,7 @@ export function BudgetEditor({
     <Modal
       open={open}
       title="New budget"
-      subtitle="Monthly, quarterly, or annual envelope allocations with optional rollover target balances."
+      subtitle="Set spending limits for one or more categories. Unused money can roll over to the next period."
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -276,20 +277,20 @@ export function BudgetEditor({
         <div className="rounded-lg border border-line">
           <div className="flex items-center justify-between border-b border-line bg-surface-muted/60 px-3 py-2">
             <div>
-              <div className="text-sm font-semibold text-ink">Category envelopes</div>
+              <div className="text-sm font-semibold text-ink">Category limits</div>
               <div className="text-[11px] text-muted">
-                Each envelope is a {periodType} allocation for one expense category.
+                Each limit applies to one expense category for the {periodType} period.
               </div>
             </div>
             <Button size="sm" variant="secondary" onClick={addEnvelope}>
               <Plus size={13} />
-              Add envelope
+              Add limit
             </Button>
           </div>
           <div className="flex flex-col gap-2 p-3">
             {envelopes.length === 0 ? (
               <p className="py-3 text-center text-xs text-muted">
-                No envelopes yet. Add at least one category envelope.
+                No limits yet. Add at least one category limit.
               </p>
             ) : null}
             {envelopes.map((envelope, index) => (
@@ -303,7 +304,7 @@ export function BudgetEditor({
                     onChange={(event) =>
                       updateEnvelope(envelope.key, { categoryId: event.target.value })
                     }
-                    aria-label={`Envelope ${index + 1} category`}
+                    aria-label={`Category limit ${index + 1} category`}
                   >
                     {expenseCategories.length === 0 ? (
                       <option value="">No expense categories</option>
@@ -330,7 +331,7 @@ export function BudgetEditor({
                     placeholder="0.00"
                     inputMode="decimal"
                     className="amount-input"
-                    aria-label={`Envelope ${index + 1} ${periodType} limit`}
+                    aria-label={`Category limit ${index + 1} ${periodType} limit`}
                   />
                 </Field>
                 <Field label={index === 0 ? "Alert %" : ""}>
@@ -341,7 +342,7 @@ export function BudgetEditor({
                     }
                     inputMode="numeric"
                     className="amount-input"
-                    aria-label={`Envelope ${index + 1} alert threshold`}
+                    aria-label={`Category limit ${index + 1} alert percentage`}
                   />
                 </Field>
                 <button
@@ -352,7 +353,7 @@ export function BudgetEditor({
                     )
                   }
                   className="mb-1 flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-negative-soft hover:text-negative"
-                  aria-label={`Remove envelope ${index + 1}`}
+                  aria-label={`Remove category limit ${index + 1}`}
                 >
                   <Trash2 size={14} />
                 </button>

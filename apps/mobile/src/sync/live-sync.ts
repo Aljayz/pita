@@ -104,7 +104,7 @@ async function executeLiveSync(
       updateSnapshot({ mode, status: "idle", startedAt: null, lastError: null });
     }
     if (options.manual) {
-      throw new Error("Sync mode is Local only. Choose Desktop P2P or P2P + Cloud to sync.");
+      throw new Error("Sync is off. Choose Desktop sync or Desktop + cloud to turn it on.");
     }
     return null;
   }
@@ -114,12 +114,12 @@ async function executeLiveSync(
 
   const desktopUrl = (options.desktopUrl ?? getDesktopSyncUrl()).trim().replace(/\/+$/, "");
   if (!desktopUrl) {
-    if (options.manual) throw new Error("Enter the desktop sync URL before syncing.");
+    if (options.manual) throw new Error("Enter the desktop address before syncing.");
     return null;
   }
   const pairingSecret = options.pairingSecret ?? (await getPairingSecret()) ?? "";
   if (!isValidPairingSecret(pairingSecret)) {
-    if (options.manual) throw new Error("Enter a valid desktop pairing secret before syncing.");
+    if (options.manual) throw new Error("Enter a valid pairing code before syncing.");
     return null;
   }
 
@@ -159,12 +159,12 @@ async function executeLiveSync(
       const credentials = await loadSupabaseCredentials();
       if (!credentials) {
         if (options.manual) {
-          throw new Error("Desktop sync finished, but no Supabase credentials are saved.");
+          throw new Error("Desktop sync finished, but cloud sync is not set up yet. Add your Supabase settings and try again.");
         }
       } else if (!credentials.userAccessToken) {
         if (options.manual) {
           throw new Error(
-            "Desktop sync finished, but Supabase needs a signed-in user access token for RLS.",
+            "Desktop sync finished, but cloud sync needs a signed-in Supabase account. Sign in and try again.",
           );
         }
       } else {

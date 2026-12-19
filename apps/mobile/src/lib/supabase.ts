@@ -98,10 +98,13 @@ export async function testSupabaseConnection(
   try {
     credentials = assertValidSupabaseCredentials(input);
   } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid Supabase credentials.";
     return {
       ok: false,
       status: null,
-      message: error instanceof Error ? error.message : "Invalid Supabase credentials.",
+      message: message.toLowerCase().includes("security")
+        ? "Secret keys cannot be used in the app. Use the publishable key from your Supabase project settings (starts with sb_publishable_)."
+        : message,
     };
   }
 
@@ -120,16 +123,14 @@ export async function testSupabaseConnection(
       status: response.status,
       message: response.ok
         ? "Connected to your Supabase project."
-        : `Supabase health check failed with HTTP ${response.status}.`,
+        : "Could not connect to Supabase. Check the project address and publishable key, then try again.",
     };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       status: null,
       message:
-        error instanceof Error
-          ? `Could not reach Supabase: ${error.message}`
-          : "Could not reach Supabase.",
+        "Could not reach Supabase. Check your internet connection and the project address, then try again.",
     };
   }
 }

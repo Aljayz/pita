@@ -9,6 +9,7 @@ import {
   type CategoryView,
 } from "../api";
 import { BudgetEditor } from "../components/budget-editor";
+import { plainError } from "@pita/ui-tokens";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
 import {
   budgetPeriodTitle,
@@ -101,11 +102,11 @@ function EnvelopeRow({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted">
         <span>
-          Base limit <span className="amount-value text-ink">{formatMinor(allocation.limitMinor, budget.currencyCode)}</span>
+          Limit <span className="amount-value text-ink">{formatMinor(allocation.limitMinor, budget.currencyCode)}</span>
         </span>
         {rolloverEnabled ? (
           <span>
-            Rollover in{" "}
+            Rolled over{" "}
             <span className="amount-value text-ink">
               {formatMinor(summary.rolloverInMinor, budget.currencyCode)}
             </span>
@@ -128,7 +129,7 @@ function EnvelopeRow({
         )}
         {rolloverEnabled ? (
           <span>
-            Carries forward{" "}
+            Moves to next period{" "}
             <span className="amount-value text-ink">
               {formatMinor(summary.rolloverTargetMinor, budget.currencyCode)}
             </span>
@@ -136,7 +137,7 @@ function EnvelopeRow({
         ) : null}
         <span>Alert at {allocation.alertThresholdPct}%</span>
         {hasOtherCurrency ? (
-          <span className="text-warning">Some spending currencies have no display rate</span>
+          <span className="text-warning">Some spending uses a currency with no exchange rate</span>
         ) : null}
       </div>
       <div className="sr-only">
@@ -203,7 +204,7 @@ export function BudgetsView({
         ),
       );
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load your budgets. Try again."));
     } finally {
       setLoading(false);
     }
@@ -250,7 +251,7 @@ export function BudgetsView({
     if (deletingId) return;
     if (
       !window.confirm(
-        `Delete "${budget.name}"? The budget and its ${budget.allocations.length} ${budget.allocations.length === 1 ? "envelope" : "envelopes"} are soft deleted and sync tombstone deltas are appended.`,
+        `Delete "${budget.name}"? This removes the budget and its ${budget.allocations.length} ${budget.allocations.length === 1 ? "category limit" : "category limits"} on all synced devices.`,
       )
     ) {
       return;
@@ -258,16 +259,13 @@ export function BudgetsView({
     setDeletingId(budget.id);
     setError(null);
     try {
-      const result = await deleteBudget(budget.id);
-      notify(
-        "ok",
-        `Budget removed with ${result.deletedRows} soft-delete ${result.deletedRows === 1 ? "delta" : "deltas"}.`,
-      );
+      await deleteBudget(budget.id);
+      notify("ok", "Budget deleted. The change will sync to your other devices.");
       await load();
     } catch (deleteError) {
       notify(
         "error",
-        deleteError instanceof Error ? deleteError.message : String(deleteError),
+        plainError(deleteError, "Could not delete the budget. Try again."),
       );
     } finally {
       setDeletingId(null);
@@ -279,11 +277,11 @@ export function BudgetsView({
       <div className="flex items-start justify-between gap-4 px-7 pb-4 pt-6">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Budget Envelopes</h1>
-            <Pill tone="neutral">Monthly · Quarterly · Annual</Pill>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">Budgets</h1>
+            <Pill tone="neutral">Monthly · Quarterly · Yearly</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            Monthly, quarterly, and annual category envelopes with target balances and rollover carry.
+            Set spending limits for your categories. Unused money can roll over to the next period.
           </p>
         </div>
         <Button variant="primary" onClick={() => setEditorOpen(true)}>
@@ -306,7 +304,7 @@ export function BudgetsView({
           </div>
           <div className="px-5 py-4">
             <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-              Category envelopes
+              Category limits
             </div>
             <div className="amount-value mt-1.5 text-2xl font-semibold text-ink">
               {summary.envelopes}
@@ -325,7 +323,7 @@ export function BudgetsView({
           </div>
           <div className="px-5 py-4">
             <div className="text-[11px] font-semibold uppercase tracking-[0.1em] text-muted">
-              Rollover enabled
+              Rollover on
             </div>
             <div className="amount-value mt-1.5 text-2xl font-semibold text-ink">
               {summary.rollover}
@@ -340,7 +338,7 @@ export function BudgetsView({
           <EmptyState
             icon={<PiggyBank size={22} />}
             title="No budgets yet"
-            body="Create a monthly, quarterly, or annual budget, assign category envelopes, and track target balances with optional rollover."
+            body="Create a monthly, quarterly or yearly budget, choose category limits, and track how much you have left. Unused money can roll over."
             action={
               <Button variant="primary" onClick={() => setEditorOpen(true)}>
                 <Plus size={14} />
@@ -396,7 +394,7 @@ export function BudgetsView({
                           {budget.name}
                         </h2>
                         <Pill tone="neutral" className="capitalize">
-                          {budget.periodType} · day {budget.startDay}
+                          {budget.periodType} · starts on day {budget.startDay}
                         </Pill>
                         {budget.rolloverEnabled === 1 ? (
                           <Pill tone="accent">
@@ -407,8 +405,8 @@ export function BudgetsView({
                       </div>
                       <p className="mt-1 text-[11px] text-muted">
                         {budget.allocations.length}{" "}
-                        {budget.allocations.length === 1 ? "envelope" : "envelopes"} ·{" "}
-                        {budget.currencyCode} · envelopes target{" "}
+                        {budget.allocations.length === 1 ? "category limit" : "category limits"} ·{" "}
+                        {budget.currencyCode} · budget total{" "}
                         {formatMinor(budgetAvailable, budget.currencyCode)} this {periodUnit}
                       </p>
                     </div>
@@ -422,7 +420,7 @@ export function BudgetsView({
                         </div>
                         {totalLimit !== null ? (
                           <div className="text-[11px] text-muted">
-                            of {formatMinor(totalLimit, budget.currencyCode)} total limit
+                            of {formatMinor(totalLimit, budget.currencyCode)} total
                           </div>
                         ) : null}
                       </div>
@@ -432,7 +430,7 @@ export function BudgetsView({
                         disabled={deletingId === budget.id}
                         className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-negative-soft hover:text-negative disabled:opacity-50"
                         aria-label={`Delete budget ${budget.name}`}
-                        title="Soft delete budget"
+                        title="Delete budget"
                       >
                         <Trash2 size={15} />
                       </button>
@@ -441,7 +439,7 @@ export function BudgetsView({
                   {totalLimit !== null && totalPct !== null ? (
                     <div className="border-b border-line px-4 py-3">
                       <div className="mb-1.5 flex items-center justify-between text-[11px] text-muted">
-                        <span>Total budget limit usage</span>
+                        <span>Budget used</span>
                         <span className="amount-value font-semibold text-ink">{totalPct}%</span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-surface-muted">
@@ -472,7 +470,7 @@ export function BudgetsView({
                   </ul>
                   {rows.length === 0 ? (
                     <div className="px-4 py-6 text-center text-xs text-muted">
-                      This budget has no envelopes.
+                      This budget has no category limits.
                     </div>
                   ) : null}
                 </section>

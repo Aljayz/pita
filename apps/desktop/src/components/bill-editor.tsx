@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { plainError } from "@pita/ui-tokens";
 import { createRecurringBill, type AccountView, type CategoryView } from "../api";
 import { todayYmd, tryParseAmount } from "../format";
 import { Button, ErrorBanner, Field, Input, Modal, Select, Textarea } from "./primitives";
@@ -72,7 +73,7 @@ export function BillEditor({
       return;
     }
     if (!/^[A-Z]{3}$/.test(currency)) {
-      setError("Currency must be a 3-letter ISO-4217 code, e.g. PHP or USD.");
+      setError("Enter a 3-letter currency code like PHP or USD.");
       return;
     }
     if (!parsed || !parsed.ok) {
@@ -90,7 +91,7 @@ export function BillEditor({
       return;
     }
     if (!/^\d{2}:\d{2}$/.test(remindTime)) {
-      setError("Reminder time must use HH:MM.");
+      setError("Enter the reminder time as HH:MM, for example 09:00.");
       return;
     }
     setSaving(true);
@@ -114,7 +115,7 @@ export function BillEditor({
       });
       onSaved("Recurring bill added.");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the bill. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -124,7 +125,7 @@ export function BillEditor({
     <Modal
       open={open}
       title="Add recurring bill"
-      subtitle="Upcoming occurrences project from the cadence and next due date."
+      subtitle="Set up a repeating bill and when Pita should remind you."
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -160,7 +161,7 @@ export function BillEditor({
           <Field
             label={`Amount (${currency || "—"})`}
             error={parsed && !parsed.ok ? parsed.error : null}
-            hint={parsed && parsed.ok ? `${parsed.minor} minor units` : undefined}
+            hint={parsed && parsed.ok ? parsed.preview : undefined}
           >
             <Input
               value={amountText}

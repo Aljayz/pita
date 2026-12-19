@@ -11,8 +11,8 @@ import {
   type TransactionInput,
   type UpdateTransactionInput,
 } from "../api";
+import { plainError } from "@pita/ui-tokens";
 import {
-  formatShortHash,
   minorToInput,
   msFromDateInput,
   dateInputFromMs,
@@ -147,7 +147,7 @@ export function TransactionEditor({
       })
       .catch((loadFailure: unknown) => {
         if (cancelled) return;
-        setLoadError(loadFailure instanceof Error ? loadFailure.message : String(loadFailure));
+        setLoadError(plainError(loadFailure, "Could not load this transaction. Close the window and try again."));
       })
       .finally(() => {
         if (!cancelled) setLoadingDetail(false);
@@ -309,7 +309,7 @@ export function TransactionEditor({
         }
         const result = await updateTransaction(transactionId, patch);
         if (result.changedColumns.length > 0) {
-          onSaved(`Transaction updated: ${result.changedColumns.join(", ")}`);
+          onSaved("Transaction updated.");
         } else {
           notify("ok", "No changes to save.");
           onClose();
@@ -331,7 +331,7 @@ export function TransactionEditor({
         onSaved("Transaction added to the ledger.");
       }
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the transaction. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -366,7 +366,7 @@ export function TransactionEditor({
       })
       .catch((mediaError: unknown) => {
         if (cancelled) return;
-        setReceiptImageError(mediaError instanceof Error ? mediaError.message : String(mediaError));
+        setReceiptImageError(plainError(mediaError, "Could not load the receipt photo. Try again."));
       })
       .finally(() => {
         if (!cancelled) setReceiptImageLoading(false);
@@ -383,8 +383,8 @@ export function TransactionEditor({
       title={editing ? "Edit transaction" : "New transaction"}
       subtitle={
         editing
-          ? "Only changed fields create field-level deltas in hlc_changes."
-          : "Amounts are parsed to integer minor units before hitting the database."
+          ? "Only the fields you change are saved and synced."
+          : "Track an expense or income for one of your accounts."
       }
       onClose={handleRequestClose}
       widthClass="max-w-3xl"
@@ -458,7 +458,7 @@ export function TransactionEditor({
                 parsedAmount && !parsedAmount.ok
                   ? parsedAmount.error
                   : amountText.trim().length > 0 && parsedAmount && parsedAmount.ok
-                    ? `${parsedAmount.minor} minor units · ${parsedAmount.preview}`
+                    ? parsedAmount.preview
                     : null
               }
               hint={amountText.trim().length === 0 ? "Try 42.50 or ₱1,250.50" : undefined}
@@ -527,7 +527,7 @@ export function TransactionEditor({
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Tags (optional)" hint="Comma separated, stored as normalized tags">
+            <Field label="Tags (optional)" hint="Separate tags with commas">
               <Input
                 value={tags}
                 onChange={(event) => setTags(event.target.value)}
@@ -564,9 +564,6 @@ export function TransactionEditor({
                       <Paperclip size={12} className="text-info" />
                       Receipt
                     </span>
-                    <span className="font-mono text-[10px] text-muted">
-                      SHA-256 {formatShortHash(detailReceipt, 16)}
-                    </span>
                   </div>
                   {receiptImageLoading ? (
                     <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted">
@@ -596,8 +593,7 @@ export function TransactionEditor({
                 </div>
               ) : null}
               <p className="mt-2 text-[11px] leading-4 text-muted">
-                Splits and receipts stay as recorded here. Saving changes to amount, category, title
-                or other fields emits only those column deltas.
+                Splits and receipts stay as recorded here. Your edits sync to your other devices.
               </p>
             </div>
           ) : (

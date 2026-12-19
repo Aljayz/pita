@@ -7,7 +7,6 @@ import {
   EyeOff,
   KeyRound,
   LoaderCircle,
-  Lock,
   Play,
   QrCode,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { buildPairingQr } from "@pita/validation";
+import { copy, plainError } from "@pita/ui-tokens";
 import {
   listSyncPeers,
   revealPairingSecret,
@@ -135,7 +135,7 @@ export function SyncView({
       }
       setError(null);
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : String(refreshError));
+      setError(plainError(refreshError, "Could not load sync settings. Try again."));
     } finally {
       setLoading(false);
     }
@@ -154,12 +154,12 @@ export function SyncView({
   const listenerTone = STATUS_TONE[listener?.status ?? "stopped"] ?? "neutral";
   const listenerLabel =
     listener?.status === "running"
-      ? "Running"
+      ? "On"
       : listener?.status === "starting"
-        ? "Starting"
+        ? "Starting…"
         : listener?.status === "error"
-          ? "Error"
-          : "Stopped";
+          ? "Needs attention"
+          : "Off";
 
   const visibleSecret = rotatedSecret ?? revealedSecret;
   const endpointOptions: SyncEndpoint[] = running
@@ -169,8 +169,8 @@ export function SyncView({
         ? [
             {
               label: isLoopbackHost(hostFromAddress(listener.boundAddr))
-                ? "Loopback (ADB reverse only)"
-                : "Active listener",
+                ? "This computer only"
+                : "Current connection",
               url: `http://${listener.boundAddr}`,
               kind: "custom",
             },
@@ -203,10 +203,10 @@ export function SyncView({
         await stopSyncListener();
         setShowQr(false);
         setQrSecret(null);
-        notify("ok", "Sync listener stopped.");
+        notify("ok", "Sync turned off.");
         await refresh(false);
       } catch (stopError) {
-        setError(stopError instanceof Error ? stopError.message : String(stopError));
+        setError(plainError(stopError, "Could not turn sync off. Try again."));
       } finally {
         setActionBusy(null);
       }
@@ -214,16 +214,16 @@ export function SyncView({
     }
     const bind = bindInput.trim();
     if (!bind) {
-      setError("Enter a bind address such as 0.0.0.0:47821 or your Tailscale IP.");
+      setError("Enter a network address, for example 0.0.0.0:47821.");
       return;
     }
     setActionBusy("listener");
     try {
       await startSyncListener(bind);
-      notify("ok", `Sync listener starting on ${bind}.`);
+      notify("ok", "Sync is starting.");
       await refresh(false);
     } catch (startError) {
-      setError(startError instanceof Error ? startError.message : String(startError));
+      setError(plainError(startError, "Sync could not start. Check the network address and try again."));
     } finally {
       setActionBusy(null);
     }
@@ -239,21 +239,21 @@ export function SyncView({
       setRevealedSecret(await revealPairingSecret());
       setRotatedSecret(null);
     } catch (revealError) {
-      setSecretError(revealError instanceof Error ? revealError.message : String(revealError));
+      setSecretError(plainError(revealError, "Could not show the pairing code. Try again."));
     }
   };
 
   const handleCopy = async (text: string) => {
     const copied = await copyText(text);
-    if (copied) notify("ok", "Pairing secret copied to clipboard.");
-    else notify("error", "Could not copy automatically. Select the secret and copy it manually.");
+    if (copied) notify("ok", "Pairing code copied.");
+    else notify("error", "Could not copy automatically. Select the pairing code and copy it manually.");
   };
 
   const handleRotate = async () => {
     if (actionBusy) return;
     if (
       !window.confirm(
-        "Rotate the pairing secret? Phones paired with the old secret must enter the new one.",
+        "Create a new pairing code? Phones paired with the old code must enter the new one.",
       )
     ) {
       return;
@@ -265,10 +265,10 @@ export function SyncView({
       setRotatedSecret(nextSecret);
       setRevealedSecret(null);
       if (showQr) setQrSecret(nextSecret);
-      notify("ok", "Pairing secret rotated. Copy it now.");
+      notify("ok", "New pairing code created. Copy it now.");
       await refresh(false);
     } catch (rotateError) {
-      setSecretError(rotateError instanceof Error ? rotateError.message : String(rotateError));
+      setSecretError(plainError(rotateError, "Could not create a new pairing code. Try again."));
     } finally {
       setActionBusy(null);
     }
@@ -279,24 +279,24 @@ export function SyncView({
     const secret = customSecret.trim();
     setSecretError(null);
     if (secret.length < 16) {
-      setSecretError("Pairing secret must be at least 16 characters.");
+      setSecretError("Pairing code must be at least 16 characters.");
       return;
     }
     if (/\s/.test(secret)) {
-      setSecretError("Pairing secret cannot contain spaces.");
+      setSecretError("Pairing code cannot contain spaces.");
       return;
     }
     setActionBusy("save-secret");
     try {
-      const masked = await setPairingSecret(secret);
+      await setPairingSecret(secret);
       setCustomSecret("");
       setRevealedSecret(null);
       setRotatedSecret(null);
       if (showQr) setQrSecret(secret);
-      notify("ok", `Pairing secret saved (${masked}).`);
+      notify("ok", "Pairing code saved.");
       await refresh(false);
     } catch (saveError) {
-      setSecretError(saveError instanceof Error ? saveError.message : String(saveError));
+      setSecretError(plainError(saveError, "Could not save the pairing code. Try again."));
     } finally {
       setActionBusy(null);
     }
@@ -310,12 +310,12 @@ export function SyncView({
       return;
     }
     if (!running) {
-      setQrError("Start the sync listener before showing a pairing QR code.");
+      setQrError("Turn on sync before showing a pairing QR code.");
       return;
     }
     if (!activeEndpoint) {
       setQrError(
-        "No reachable Tailscale or local network address is available. Bind the listener to 0.0.0.0:47821 or your Tailscale IP.",
+        "No reachable network address is available. In Advanced, set the network address to 0.0.0.0:47821 or your Tailscale address, then turn sync on again.",
       );
       return;
     }
@@ -324,7 +324,7 @@ export function SyncView({
       setQrSecret(secret);
       setShowQr(true);
     } catch (qrRevealError) {
-      setQrError(qrRevealError instanceof Error ? qrRevealError.message : String(qrRevealError));
+      setQrError(plainError(qrRevealError, "Could not show the pairing QR code. Try again."));
     }
   };
 
@@ -338,22 +338,22 @@ export function SyncView({
         deviceId: status?.deviceId ?? null,
       });
     } catch (qrError) {
-      qrBuildError = qrError instanceof Error ? qrError.message : String(qrError);
+      qrBuildError = plainError(qrError, "Could not create the pairing QR code. Copy the pairing code instead.");
     }
   }
 
-  const maskedSecret = status?.pairingSecretMasked ?? "Not configured";
+  const maskedSecret = status?.pairingSecretMasked ?? "Not set yet";
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <div className="flex items-start justify-between gap-4 px-7 pb-4 pt-6">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Sync Peers</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">Sync</h1>
             <Pill tone={listenerTone}>{listenerLabel}</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            Local P2P server, phone pairing secret and active peer connections.
+            Connect your phone to this computer and keep both in step.
           </p>
         </div>
         <Button
@@ -382,25 +382,25 @@ export function SyncView({
             />
             {running
               ? peers.length > 0
-                ? `${peers.length} authenticated ${peers.length === 1 ? "peer" : "peers"} discovered`
-                : "Peer discovery active · waiting for a paired phone"
-              : "Peer discovery idle"}
+                ? `${peers.length} paired ${peers.length === 1 ? "phone" : "phones"} connected`
+                : "Listening for paired phones"
+              : "Sync is off"}
           </span>
           {lastActivity ? (
             <span>
-              Last push {formatTime(lastActivity.receivedAt)} · {lastActivity.acceptedChanges}{" "}
-              {lastActivity.acceptedChanges === 1 ? "change" : "changes"}
+              Last sync {formatTime(lastActivity.receivedAt)} ·{" "}
+              {copy.changes.count(lastActivity.acceptedChanges)}
               {lastActivity.conflictsResolved > 0
-                ? ` · ${lastActivity.conflictsResolved} ${lastActivity.conflictsResolved === 1 ? "conflict" : "conflicts"} resolved by LWW`
+                ? ` · ${copy.changes.mergedConflicts(lastActivity.conflictsResolved)}`
                 : ""}
             </span>
           ) : (
-            <span>No inbound phone pushes yet</span>
+            <span>No changes received from a phone yet</span>
           )}
           {running ? (
             <span className="ml-auto inline-flex items-center gap-1.5">
               <LoaderCircle size={11} className="animate-spin" />
-              Polling peers every 2s
+              Updates every 2 seconds
             </span>
           ) : null}
         </div>
@@ -413,77 +413,37 @@ export function SyncView({
               <div className="flex items-center gap-2">
                 <Server size={15} className="text-accent" />
                 <h2 className="text-sm font-semibold tracking-tight text-ink">
-                  Local Axum sync listener
+                  Phone connection
                 </h2>
               </div>
               <Pill tone={listenerTone}>{listenerLabel}</Pill>
             </header>
             <div className="flex flex-col gap-4 p-4">
-              <div className="grid grid-cols-2 gap-3 rounded-lg border border-line bg-surface-muted/40 p-3 text-xs">
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    Desktop device id
-                  </div>
-                  <div className="mt-1 truncate font-mono text-xs text-ink" title={status?.deviceId}>
-                    {status?.deviceId ?? "Loading…"}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    Listening address
-                  </div>
-                  <div className="mt-1 truncate font-mono text-xs text-ink">
-                    {listener?.boundAddr ?? "Not listening"}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-end gap-2">
-                <Field
-                  label="Bind address (host:port)"
-                  hint="Use 0.0.0.0:47821 to listen on Tailscale and local Wi-Fi, or bind a specific Tailscale/LAN IP."
-                  className="min-w-[240px] flex-1"
-                >
-                  <Input
-                    value={bindInput}
-                    onChange={(event) => {
-                      bindDirtyRef.current = true;
-                      setBindInput(event.target.value);
-                    }}
-                    disabled={running}
-                    placeholder="0.0.0.0:47821"
-                    className="font-mono"
-                    aria-label="Listener bind address"
-                  />
-                </Field>
-                <Button
-                  variant={running ? "danger" : "primary"}
-                  onClick={() => void handleToggleListener()}
-                  loading={actionBusy === "listener"}
-                  disabled={actionBusy !== null && actionBusy !== "listener"}
-                  className="mb-[22px]"
-                >
-                  {running ? <Square size={13} /> : <Play size={13} />}
-                  {running ? "Stop listener" : "Start listener"}
-                </Button>
-              </div>
-
+              <p className="text-xs leading-5 text-muted">
+                Keep sync on so your paired phone can send and receive changes. Your phone
+                must be on the same Wi-Fi or Tailscale network as this computer.
+              </p>
               {listener?.error ? (
                 <div className="flex items-start gap-2 rounded-lg border border-negative/20 bg-negative-soft px-3 py-2 text-xs text-negative">
                   <CircleAlert size={14} className="mt-0.5 shrink-0" />
-                  <span className="selectable">{listener.error}</span>
+                  <span className="selectable">
+                    {plainError(
+                      listener.error,
+                      "Sync could not start. Check the network address in Advanced and try again.",
+                    )}
+                  </span>
                 </div>
               ) : null}
-
-              <div className="flex items-start gap-2 rounded-lg border border-line bg-surface-muted/40 px-3 py-2.5 text-[11px] leading-4 text-muted">
-                <Lock size={13} className="mt-0.5 shrink-0 text-accent" />
-                <span>
-                  The listener auto-starts on launch using <code className="font-mono">PITA_TAILSCALE_BIND</code>{" "}
-                  (default <code className="font-mono">0.0.0.0:47821</code>). Every sync route except{" "}
-                  <code className="font-mono">/v1/health</code> requires an HMAC-SHA256 signature with the
-                  pairing secret. Media route uploads are verified against their SHA-256 digest.
-                </span>
-              </div>
+              <Button
+                variant={running ? "danger" : "primary"}
+                onClick={() => void handleToggleListener()}
+                loading={actionBusy === "listener"}
+                disabled={actionBusy !== null && actionBusy !== "listener"}
+                className="self-start"
+              >
+                {running ? <Square size={13} /> : <Play size={13} />}
+                {running ? "Turn off sync" : "Turn on sync"}
+              </Button>
             </div>
           </section>
 
@@ -491,28 +451,30 @@ export function SyncView({
             <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
               <div className="flex items-center gap-2">
                 <KeyRound size={15} className="text-accent" />
-                <h2 className="text-sm font-semibold tracking-tight text-ink">Pairing secret</h2>
+                <h2 className="text-sm font-semibold tracking-tight text-ink">
+                  {copy.sync.pairingCode}
+                </h2>
               </div>
               {status?.pairingSecretManagedByEnv ? (
-                <Pill tone="warning">Env managed</Pill>
+                <Pill tone="warning">Set by app settings</Pill>
               ) : (
-                <Pill tone="neutral">Stronghold vault</Pill>
+                <Pill tone="neutral">Saved on this desktop</Pill>
               )}
             </header>
             <div className="flex flex-col gap-3 p-4">
               {status?.pairingSecretManagedByEnv ? (
                 <div className="rounded-lg border border-warning/25 bg-warning-soft px-3 py-2 text-[11px] leading-4 text-warning">
-                  PITA_SYNC_SECRET is set in this environment. It overrides the stored vault secret
-                  every time the desktop app launches.
+                  A custom pairing code is set in the app environment. It replaces the saved
+                  code each time the app starts.
                 </div>
               ) : null}
 
               <div className="rounded-lg border border-line bg-surface-muted/50 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                    {rotatedSecret ? "New secret · shown once" : "Current secret"}
+                    {rotatedSecret ? "New pairing code · shown once" : "Current pairing code"}
                   </span>
-                  {rotatedSecret ? <Pill tone="positive">Rotated</Pill> : null}
+                  {rotatedSecret ? <Pill tone="positive">New</Pill> : null}
                 </div>
                 <div className="mt-2 break-all font-mono text-sm text-ink" aria-live="polite">
                   {visibleSecret ? visibleSecret : maskedSecret}
@@ -525,12 +487,12 @@ export function SyncView({
                     disabled={Boolean(rotatedSecret)}
                   >
                     {revealedSecret ? <EyeOff size={13} /> : <Eye size={13} />}
-                    {revealedSecret ? "Hide" : "Reveal"}
+                    {revealedSecret ? "Hide" : "Show"}
                   </Button>
                   {visibleSecret ? (
                     <Button size="sm" variant="secondary" onClick={() => void handleCopy(visibleSecret)}>
                       <Copy size={13} />
-                      Copy secret
+                      Copy code
                     </Button>
                   ) : null}
                   <Button
@@ -540,12 +502,12 @@ export function SyncView({
                     loading={actionBusy === "rotate"}
                   >
                     <RotateCw size={13} />
-                    Rotate
+                    New code
                   </Button>
                 </div>
                 {rotatedSecret ? (
                   <p className="mt-2 text-[11px] leading-4 text-positive">
-                    Copy this secret now. It is not shown again. Update the pairing secret on your
+                    Copy this code now. It is not shown again. Update the pairing code on your
                     phone before the next sync.
                   </p>
                 ) : null}
@@ -559,7 +521,7 @@ export function SyncView({
                 }}
               >
                 <Field
-                  label="Set a custom secret"
+                  label="Set a custom pairing code"
                   hint="16+ characters, no spaces."
                   className="min-w-[200px] flex-1"
                 >
@@ -572,13 +534,13 @@ export function SyncView({
                       autoComplete="off"
                       spellCheck={false}
                       className="font-mono"
-                      aria-label="Custom pairing secret"
+                      aria-label="Custom pairing code"
                     />
                     <button
                       type="button"
                       onClick={() => setShowCustomSecret((current) => !current)}
                       className="rounded-lg p-2 text-muted transition-colors hover:bg-surface-muted hover:text-ink"
-                      aria-label={showCustomSecret ? "Hide custom secret" : "Show custom secret"}
+                      aria-label={showCustomSecret ? "Hide custom pairing code" : "Show custom pairing code"}
                     >
                       {showCustomSecret ? <EyeOff size={14} /> : <Eye size={14} />}
                     </button>
@@ -591,7 +553,7 @@ export function SyncView({
                   disabled={!customSecret.trim()}
                   className="mb-[22px]"
                 >
-                  Save secret
+                  Save code
                 </Button>
               </form>
 
@@ -618,7 +580,8 @@ export function SyncView({
                     1
                   </span>
                   <span>
-                    Keep the listener running and reachable over Tailscale or local Wi-Fi.
+                    Keep sync on, and keep this computer on Tailscale or the same Wi-Fi as
+                    your phone.
                   </span>
                 </li>
                 <li className="flex gap-2.5">
@@ -626,9 +589,9 @@ export function SyncView({
                     2
                   </span>
                   <span>
-                    On the phone open <span className="font-medium text-ink">Sync</span>, choose{" "}
-                    <span className="font-medium text-ink">Desktop P2P</span> and tap{" "}
-                    <span className="font-medium text-ink">Scan desktop QR</span>.
+                    On your phone, open <span className="font-medium text-ink">Sync</span>, choose{" "}
+                    <span className="font-medium text-ink">Desktop sync</span>, then tap{" "}
+                    <span className="font-medium text-ink">Scan desktop QR code</span>.
                   </span>
                 </li>
                 <li className="flex gap-2.5">
@@ -636,8 +599,8 @@ export function SyncView({
                     3
                   </span>
                   <span>
-                    Point the camera at the code below. The phone saves the endpoint and HMAC
-                    secret in SecureStore, then verifies the signed P2P link.
+                    Point the camera at the code below. Your phone saves the address and
+                    pairing code, then checks the connection.
                   </span>
                 </li>
               </ol>
@@ -646,9 +609,10 @@ export function SyncView({
                 <div className="flex items-start gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3 py-2.5 text-[11px] leading-4 text-warning">
                   <CircleAlert size={13} className="mt-0.5 shrink-0" />
                   <span>
-                    The listener is bound to loopback, so a phone cannot reach it. Change the bind
-                    address to <code className="font-mono">0.0.0.0:47821</code> or your Tailscale IP,
-                    then restart the listener.
+                    This computer is only reachable on itself, so a phone cannot connect. In
+                    Advanced, change the network address to{" "}
+                    <code className="font-mono">0.0.0.0:47821</code> or your Tailscale address,
+                    then turn sync on again.
                   </span>
                 </div>
               ) : null}
@@ -660,7 +624,7 @@ export function SyncView({
                 className="w-full"
               >
                 <QrCode size={14} />
-                {showQr ? "Hide pairing QR" : "Show pairing QR"}
+                {showQr ? "Hide pairing QR code" : "Show pairing QR code"}
               </Button>
 
               {qrError ? (
@@ -678,13 +642,13 @@ export function SyncView({
                   {endpointOptions.length > 1 ? (
                     <label className="flex w-full flex-col gap-1.5">
                       <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                        Phone-facing address
+                        Address for your phone
                       </span>
                       <Select
                         value={activeEndpoint.url}
                         onChange={(event) => setSelectedEndpointUrl(event.target.value)}
                         className="font-mono text-xs"
-                        aria-label="Pairing endpoint address"
+                        aria-label="Phone connection address"
                       >
                         {endpointOptions.map((endpoint) => (
                           <option key={endpoint.url} value={endpoint.url}>
@@ -713,14 +677,14 @@ export function SyncView({
                       {activeEndpoint.url}
                     </code>
                     <div className="mt-1 text-[10px] text-muted">
-                      Port {activeEndpointPort} · v1 payload · HMAC-SHA256
+                      Use this address on your phone.
                     </div>
                   </div>
                   <div className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] leading-4 text-muted">
                     <ShieldCheck size={13} className="mt-0.5 shrink-0 text-accent" />
                     <span>
-                      This code contains the current pairing secret. Show it only while scanning on
-                      your own phone.
+                      This code contains your pairing code. Show it only while scanning on your
+                      own phone.
                     </span>
                   </div>
                 </div>
@@ -737,11 +701,10 @@ export function SyncView({
 
               {!showQr ? (
                 <p className="text-[11px] leading-4 text-muted">
-                  Manual fallback: enter endpoint{" "}
+                  Or enter this address and the pairing code above on your phone:{" "}
                   <code className="break-all rounded bg-surface-muted px-1 py-0.5 font-mono text-[11px] text-ink">
                     {manualEndpointUrl}
-                  </code>{" "}
-                  and the pairing secret above.
+                  </code>
                 </p>
               ) : null}
             </div>
@@ -752,27 +715,27 @@ export function SyncView({
               <div className="flex items-center gap-2">
                 <Smartphone size={15} className="text-accent" />
                 <h2 className="text-sm font-semibold tracking-tight text-ink">
-                  Active peer connections
+                  Connected phones
                 </h2>
                 <Pill tone={peers.length > 0 ? "accent" : "neutral"}>{peers.length}</Pill>
               </div>
-              <span className="text-[11px] text-muted">Authenticated requests · refreshes every 2s</span>
+              <span className="text-[11px] text-muted">Updates every 2 seconds</span>
             </header>
             {peers.length === 0 ? (
               <div className="p-4">
                 <EmptyState
                   icon={<Smartphone size={20} />}
-                  title="No authenticated peers yet"
-                  body="When a phone signs a sync request with the pairing secret, its device id and latest endpoint appear here."
+                  title="No phones connected yet"
+                  body="When you pair a phone, it shows here with its last connection time."
                 />
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <div className="min-w-[560px]">
                   <div className="grid grid-cols-[minmax(0,1.5fr)_120px_minmax(0,1fr)_90px] gap-3 border-b border-line bg-surface-muted/50 px-4 py-2 text-[10px] font-semibold uppercase tracking-[0.06em] text-muted">
-                    <span>Peer device</span>
+                    <span>Phone</span>
                     <span>Last seen</span>
-                    <span>Last request</span>
+                    <span>Last address</span>
                     <span className="text-right">Requests</span>
                   </div>
                   <ul className="divide-y divide-line">
@@ -808,20 +771,83 @@ export function SyncView({
         <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 px-1 text-[11px] text-muted">
           <span className="inline-flex items-center gap-1.5">
             <Check size={12} className="text-positive" />
-            Field-level LWW deltas only
+            Only changed fields are synced
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Check size={12} className="text-positive" />
-            Media verified by SHA-256 content address
+            Receipt photos are checked before sync
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Check size={12} className="text-positive" />
-            Peer requests tracked by X-Device-Id signature
-          </span>
-          <span className="ml-auto font-mono">
-            {status ? `device ${status.deviceId}` : ""}
+            Only paired phones can connect
           </span>
         </div>
+
+        <details className="mt-4 rounded-xl border border-line bg-surface px-4 py-3 text-xs text-muted">
+          <summary className="cursor-pointer text-sm font-semibold text-ink">
+            {copy.advanced.title}
+          </summary>
+          <div className="mt-3 flex flex-col gap-4">
+            <div className="grid gap-3 rounded-lg border border-line bg-surface-muted/40 p-3 sm:grid-cols-2">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                  Desktop device ID
+                </div>
+                <div className="mt-1 truncate font-mono text-xs text-ink" title={status?.deviceId}>
+                  {status?.deviceId ?? "Loading…"}
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                  Listening address
+                </div>
+                <div className="mt-1 truncate font-mono text-xs text-ink">
+                  {listener?.boundAddr ?? "Not listening"}
+                </div>
+              </div>
+            </div>
+
+            <Field
+              label="Bind address (host:port)"
+              hint="Use 0.0.0.0:47821 to listen on Tailscale and local Wi-Fi, or bind a specific Tailscale/LAN IP."
+              className="max-w-md"
+            >
+              <Input
+                value={bindInput}
+                onChange={(event) => {
+                  bindDirtyRef.current = true;
+                  setBindInput(event.target.value);
+                }}
+                disabled={running}
+                placeholder="0.0.0.0:47821"
+                className="font-mono"
+                aria-label="Listener bind address"
+              />
+            </Field>
+
+            <p className="leading-4">
+              The listener auto-starts on launch using{" "}
+              <code className="font-mono">PITA_TAILSCALE_BIND</code> (default{" "}
+              <code className="font-mono">0.0.0.0:47821</code>). Every sync route except{" "}
+              <code className="font-mono">/v1/health</code> requires an HMAC-SHA256 signature
+              with the pairing secret. Media uploads are verified against their SHA-256 digest.
+            </p>
+            <p className="leading-4">{copy.advanced.transport}</p>
+            <p className="leading-4">
+              Pairing QR: v1 payload · HMAC-SHA256 · port {activeEndpointPort} · pairing secret
+              stored in{" "}
+              {status?.pairingSecretManagedByEnv
+                ? "PITA_SYNC_SECRET environment variable"
+                : "Stronghold vault"}
+              .
+            </p>
+            {listener?.error ? (
+              <p className="selectable break-words font-mono text-[11px] text-negative">
+                Listener error: {listener.error}
+              </p>
+            ) : null}
+          </div>
+        </details>
       </div>
     </div>
   );

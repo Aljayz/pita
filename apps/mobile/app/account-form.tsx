@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { formatMinor } from "@pita/shared-schema/currency";
+import { plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
 import { createAccount } from "../src/domain/writes";
 import type { NewAccountInput } from "../src/domain/types";
@@ -68,11 +69,11 @@ export default function AccountFormScreen() {
   try {
     if (openingBalanceText.trim().length > 0) {
       openingMinor = parseUserAmountToMinor(openingBalanceText, normalizedCurrency);
-      openingPreview = `${openingMinor} minor units · ${formatMinor(openingMinor, normalizedCurrency)}`;
+      openingPreview = formatMinor(openingMinor, normalizedCurrency);
     }
   } catch {
     openingMinor = null;
-    openingPreview = "Enter a valid amount like 1250.50";
+    openingPreview = "Enter an amount like 1250.50";
     openingError = true;
   }
 
@@ -88,7 +89,7 @@ export default function AccountFormScreen() {
         throw new Error("Enter an account name.");
       }
       if (!/^[A-Z]{3}$/.test(normalizedCurrency)) {
-        throw new Error("Currency must be a 3-letter ISO-4217 code, e.g. PHP or USD.");
+        throw new Error("Enter a 3-letter currency code like PHP or USD.");
       }
       if (openingMinor === null) {
         throw new Error("Enter a valid opening balance.");
@@ -104,7 +105,7 @@ export default function AccountFormScreen() {
       });
       router.back();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the account. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -184,8 +185,8 @@ export default function AccountFormScreen() {
                 accessibilityLabel="Currency code"
               />
               <Text className="text-xs text-muted">
-                ISO-4217 code. Amounts stay in this currency; the dashboard shows an estimated
-                PHP baseline total.
+                Use a 3-letter currency code like PHP or USD. Amounts stay in this currency.
+                The dashboard also shows an estimate in PHP.
               </Text>
             </View>
 

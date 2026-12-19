@@ -1,4 +1,5 @@
 import tokens from "../tokens.json";
+export * from "./copy";
 
 /**
  * Shared design tokens for Project Pita (mobile NativeWind + desktop Tailwind).
