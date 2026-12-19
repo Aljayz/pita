@@ -189,7 +189,7 @@ pub fn listener_status(state: &AppState) -> Result<ListenerStatus, String> {
 
 fn validate_bind(bind: &str) -> Result<(), String> {
     let Some((host, port)) = bind.rsplit_once(':') else {
-        return Err("Bind address must look like host:port, e.g. 127.0.0.1:47821.".to_string());
+        return Err("Bind address must look like host:port, e.g. 0.0.0.0:47821.".to_string());
     };
     if host.trim().is_empty() {
         return Err("Bind address needs a host, e.g. 127.0.0.1 or a Tailscale IP.".to_string());
