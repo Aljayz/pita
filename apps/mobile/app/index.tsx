@@ -183,7 +183,7 @@ export default function HomeScreen() {
       >
         <Animated.View entering={FadeIn.duration(220)}>
           <View className="overflow-hidden rounded-2xl bg-accent p-5">
-            <Text className="text-xs font-medium text-accent-foreground/75">
+            <Text className="text-xs font-medium text-accent-foreground">
               Net worth · estimated in {data.baseCurrency}
             </Text>
             <Text
@@ -195,7 +195,7 @@ export default function HomeScreen() {
             </Text>
             <View className="mt-4 flex-row gap-3">
               <View className="flex-1 rounded-xl bg-accent-foreground/10 p-3">
-                <Text className="text-[11px] font-medium text-accent-foreground/75">
+                <Text className="text-[11px] font-medium text-accent-foreground">
                   Spent this month
                 </Text>
                 <Text
@@ -207,7 +207,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
               <View className="flex-1 rounded-xl bg-accent-foreground/10 p-3">
-                <Text className="text-[11px] font-medium text-accent-foreground/75">
+                <Text className="text-[11px] font-medium text-accent-foreground">
                   Income this month
                 </Text>
                 <Text
@@ -403,7 +403,7 @@ function HeroSyncStatus({ sync }: { sync: LiveSyncSnapshot }) {
     <View className="flex-1 flex-row items-center gap-1.5 pr-2">
       <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
       <Text
-        className="flex-1 text-[11px] text-accent-foreground/70"
+        className="flex-1 text-[11px] text-accent-foreground"
         numberOfLines={1}
         accessibilityLabel={`Sync status: ${label}`}
       >
