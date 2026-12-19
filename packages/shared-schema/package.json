@@ -10,7 +10,8 @@
     "./currency": "./src/currency.ts",
     "./finance": "./src/finance.ts",
     "./migrations/0000_initial.sql": "./migrations/0000_initial.sql",
-    "./migrations/0001_transaction_tags.sql": "./migrations/0001_transaction_tags.sql"
+    "./migrations/0001_transaction_tags.sql": "./migrations/0001_transaction_tags.sql",
+    "./migrations/0002_budget_periods.sql": "./migrations/0002_budget_periods.sql"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

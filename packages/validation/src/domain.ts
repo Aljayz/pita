@@ -284,7 +284,14 @@ export const itemizedReceiptSchema = z
 /* Budgets                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export const budgetPeriodTypeSchema = z.enum(["monthly", "biweekly", "weekly", "custom"]);
+export const budgetPeriodTypeSchema = z.enum([
+  "monthly",
+  "biweekly",
+  "weekly",
+  "quarterly",
+  "annual",
+  "custom",
+]);
 
 export const budgetSchema = z
   .object({

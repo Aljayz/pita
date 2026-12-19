@@ -12,6 +12,9 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
     "build": "pnpm -r --if-present run build",
+    "release:desktop": "pnpm --filter @pita/desktop release:build",
+    "release:android:apk": "pnpm --filter @pita/mobile release:android:apk:local",
+    "release:android:aab": "pnpm --filter @pita/mobile release:android:aab:local",
     "audit:signatures": "pnpm audit signatures"
   },
   "devDependencies": {

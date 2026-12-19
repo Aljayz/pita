@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { plainError } from "@pita/ui-tokens";
 import { createAccount } from "../api";
 import { tryParseAmount } from "../format";
 import { Button, ErrorBanner, Field, Input, Modal, Select } from "./primitives";
@@ -55,7 +56,7 @@ export function AccountEditor({
       return;
     }
     if (!/^[A-Z]{3}$/.test(currency)) {
-      setError("Currency must be a 3-letter ISO-4217 code, e.g. PHP or USD.");
+      setError("Enter a 3-letter currency code like PHP or USD.");
       return;
     }
     if (!parsed || !parsed.ok) {
@@ -75,7 +76,7 @@ export function AccountEditor({
       });
       onSaved("Account added.");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the account. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -85,7 +86,7 @@ export function AccountEditor({
     <Modal
       open={open}
       title="Add account"
-      subtitle="Institution and account rows are written together with local HLC deltas."
+      subtitle="Add a bank, e-wallet or cash account and its starting balance."
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -170,11 +171,7 @@ export function AccountEditor({
           <Field
             label={`Opening balance (${currency || "—"})`}
             error={parsed && !parsed.ok ? parsed.error : null}
-            hint={
-              parsed && parsed.ok
-                ? `${parsed.minor} minor units · ${parsed.preview}`
-                : "Stored as integer minor units"
-            }
+            hint={parsed && parsed.ok ? parsed.preview : "Enter the opening balance"}
           >
             <Input
               value={openingText}

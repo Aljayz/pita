@@ -9,7 +9,7 @@ import {
 import { PITA_MIGRATIONS } from "./migrations";
 
 export const DATABASE_NAME = "pita.db";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * Open the local database with a mandatory SQLCipher check.
@@ -27,11 +27,21 @@ export async function openPitaDatabase(
     const cipherVersion = await assertCipherAvailable(db);
     await db.execAsync(buildRawKeyPragmaHex(keyHex));
     await db.execAsync(
-      "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+      "PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = OFF;",
     );
     // Drizzle's SQLite migrator wraps all migrations in one transaction and
-    // records them in __drizzle_migrations.
+    // records them in __drizzle_migrations. Migration 3 rebuilds the budgets
+    // table, so foreign-key enforcement stays off until it finishes.
     await migrate(drizzle(db, { schema: schemaTables }), PITA_MIGRATIONS);
+    const fkViolations = await db.getAllAsync<Record<string, unknown>>(
+      "PRAGMA foreign_key_check",
+    );
+    if (fkViolations.length > 0) {
+      throw new Error(
+        `Database migration left ${fkViolations.length} foreign-key violations.`,
+      );
+    }
+    await db.execAsync("PRAGMA foreign_keys = ON;");
     console.log(`[Pita] SQLCipher active: PRAGMA cipher_version = ${cipherVersion}`);
     return db;
   } catch (error) {

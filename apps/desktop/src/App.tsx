@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeftRight,
   Check,
@@ -11,6 +12,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { copy, plainError } from "@pita/ui-tokens";
 import { listAccounts, listCategories, type AccountView, type CategoryView } from "./api";
 import { AccountsView } from "./views/accounts";
 import { BudgetsView } from "./views/budgets";
@@ -18,15 +20,24 @@ import { OverviewView } from "./views/overview";
 import { SyncView } from "./views/sync";
 import { TransactionsView } from "./views/transactions";
 import { cx } from "./components/primitives";
+import { formatTime } from "./format";
+
+export interface SyncActivity {
+  acceptedChanges: number;
+  appliedColumns: number;
+  newRows: number;
+  conflictsResolved: number;
+  receivedAt: number;
+}
 
 export type ViewKey = "overview" | "accounts" | "budgets" | "transactions" | "sync";
 
 const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
   { key: "overview", label: "Overview", icon: LayoutDashboard },
   { key: "accounts", label: "Accounts", icon: Landmark },
-  { key: "budgets", label: "Budget Envelopes", icon: PiggyBank },
+  { key: "budgets", label: "Budgets", icon: PiggyBank },
   { key: "transactions", label: "Transactions", icon: ArrowLeftRight },
-  { key: "sync", label: "Sync Peers", icon: Wifi },
+  { key: "sync", label: "Sync", icon: Wifi },
 ];
 
 type Toast = { id: number; kind: "ok" | "error"; text: string };
@@ -36,6 +47,8 @@ export default function App() {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [categories, setCategories] = useState<CategoryView[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [syncRevision, setSyncRevision] = useState(0);
+  const [syncActivity, setSyncActivity] = useState<SyncActivity | null>(null);
 
   const notify = useCallback((kind: "ok" | "error", text: string) => {
     setToast({ id: Date.now(), kind, text });
@@ -60,7 +73,7 @@ export default function App() {
     } catch (error) {
       notify(
         "error",
-        `Could not load accounts and categories: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not load accounts and categories. ${plainError(error, "Try again in a moment.")}`,
       );
     }
   }, [notify]);
@@ -68,6 +81,56 @@ export default function App() {
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{
+      acceptedChanges?: number;
+      appliedColumns?: number;
+      newRows?: number;
+      conflictsResolved?: number;
+    }>("pita-sync-applied", (event) => {
+      if (disposed) return;
+      const accepted = Number(event.payload?.acceptedChanges ?? 0);
+      const conflicts = Number(event.payload?.conflictsResolved ?? 0);
+      setSyncActivity({
+        acceptedChanges: accepted,
+        appliedColumns: Number(event.payload?.appliedColumns ?? 0),
+        newRows: Number(event.payload?.newRows ?? 0),
+        conflictsResolved: conflicts,
+        receivedAt: Date.now(),
+      });
+      setSyncRevision((value) => value + 1);
+      void loadCatalog();
+      if (conflicts > 0) {
+        notify(
+          "ok",
+          accepted > 0
+            ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} · ${copy.changes.mergedConflicts(conflicts)}.`
+            : `Last sync: ${copy.changes.mergedConflicts(conflicts)}.`,
+        );
+      } else {
+        notify(
+          "ok",
+          accepted > 0
+            ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} from a paired phone.`
+            : "Synced with a paired phone. Everything is up to date.",
+        );
+      }
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {
+        // Running outside Tauri (for example Vite preview) has no event bridge.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadCatalog, notify]);
 
   const activeLabel = NAV_ITEMS.find((item) => item.key === view)?.label ?? "Overview";
 
@@ -118,10 +181,10 @@ export default function App() {
           <div className="rounded-lg border border-white/10 bg-white/[0.035] p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#D6E4DC]">
               <Lock size={12} className="text-[#8FD4B8]" />
-              Encrypted on this device
+              {copy.protection.protectedOnDevice}
             </div>
             <p className="mt-1.5 text-[10px] leading-4 text-[#8FA397]">
-              SQLCipher storage with field-level HLC deltas. Data stays local until you sync.
+              {copy.protection.desktopStorage}
             </p>
           </div>
         </div>
@@ -137,9 +200,16 @@ export default function App() {
           <div className="flex items-center gap-4 text-[11px] text-muted">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-positive" />
-              Local database open
+              Saved on this device
             </span>
-            <span className="hidden font-mono text-[10px] sm:inline">offline-first</span>
+            {syncActivity ? (
+              <span className="hidden items-center gap-1.5 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                Last sync {formatTime(syncActivity.receivedAt)}
+              </span>
+            ) : (
+              <span className="hidden sm:inline">Works offline</span>
+            )}
           </div>
         </header>
 
@@ -150,16 +220,38 @@ export default function App() {
               categories={categories}
               notify={notify}
               onNavigate={setView}
+              syncRevision={syncRevision}
             />
           ) : null}
           {view === "accounts" ? (
-            <AccountsView notify={notify} onAccountsChanged={() => void loadCatalog()} />
+            <AccountsView
+              notify={notify}
+              onAccountsChanged={() => void loadCatalog()}
+              syncRevision={syncRevision}
+            />
           ) : null}
-          {view === "budgets" ? <BudgetsView categories={categories} notify={notify} /> : null}
+          {view === "budgets" ? (
+            <BudgetsView
+              categories={categories}
+              notify={notify}
+              syncRevision={syncRevision}
+            />
+          ) : null}
           {view === "transactions" ? (
-            <TransactionsView accounts={accounts} categories={categories} notify={notify} />
+            <TransactionsView
+              accounts={accounts}
+              categories={categories}
+              notify={notify}
+              syncRevision={syncRevision}
+            />
           ) : null}
-          {view === "sync" ? <SyncView notify={notify} /> : null}
+          {view === "sync" ? (
+            <SyncView
+              notify={notify}
+              lastActivity={syncActivity}
+              syncRevision={syncRevision}
+            />
+          ) : null}
         </main>
       </div>
 

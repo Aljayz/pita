@@ -14,6 +14,7 @@ use axum::{
 };
 use hmac::{Hmac, Mac};
 use rusqlite::Connection;
+use tauri::Emitter;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -74,6 +75,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub listener: Mutex<ListenerControl>,
     pub peers: Mutex<BTreeMap<String, PeerActivity>>,
+    pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
 }
 
 #[derive(Debug, Serialize)]
@@ -516,6 +518,20 @@ async fn push(
         .map_err(|error| error_response(StatusCode::BAD_REQUEST, &error))?;
     let server_max_hlc = db::max_hlc(conn)
         .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error))?;
+    drop(guard);
+    if summary.accepted_changes > 0 || summary.conflicts_resolved > 0 {
+        if let Some(handle) = state.app_handle.get() {
+            let _ = handle.emit(
+                "pita-sync-applied",
+                serde_json::json!({
+                    "acceptedChanges": summary.accepted_changes,
+                    "appliedColumns": summary.applied_columns,
+                    "newRows": summary.new_rows,
+                    "conflictsResolved": summary.conflicts_resolved,
+                }),
+            );
+        }
+    }
     Ok(Json(PushSyncResponse {
         accepted_count: summary.accepted_changes,
         server_max_hlc: server_max_hlc.clone(),
@@ -645,6 +661,7 @@ async fn get_media(
                     generation: 0,
                 }),
                 peers: Mutex::new(BTreeMap::new()),
+                app_handle: std::sync::OnceLock::new(),
             })
         }
 

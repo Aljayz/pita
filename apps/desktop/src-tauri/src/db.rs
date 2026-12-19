@@ -5,11 +5,13 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 pub const MIGRATION_V1_SQL: &str =
     include_str!("../../../../packages/shared-schema/migrations/0000_initial.sql");
 pub const MIGRATION_V2_SQL: &str =
     include_str!("../../../../packages/shared-schema/migrations/0001_transaction_tags.sql");
+pub const MIGRATION_V3_SQL: &str =
+    include_str!("../../../../packages/shared-schema/migrations/0002_budget_periods.sql");
 pub const SQLCIPHER_UNAVAILABLE_MESSAGE: &str =
     "SQLCipher unavailable: refusing to store unencrypted financial data.";
 
@@ -29,6 +31,7 @@ pub struct ApplySummary {
     pub accepted_changes: usize,
     pub applied_columns: usize,
     pub new_rows: usize,
+    pub conflicts_resolved: usize,
 }
 
 const SYNC_TABLE_COLUMNS: [(&str, &str, &[&str]); 12] = [
@@ -346,6 +349,37 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         tx.pragma_update(None, "user_version", 2)
             .map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
+        version = 2;
+    }
+    if version < 3 {
+        // Rebuilding budgets while budget_allocations references it requires
+        // foreign-key enforcement to be off until the replacement is renamed.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")
+            .map_err(|error| error.to_string())?;
+        let result = (|| -> Result<(), String> {
+            let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
+            tx.execute_batch(MIGRATION_V3_SQL)
+                .map_err(|error| error.to_string())?;
+            tx.pragma_update(None, "user_version", 3)
+                .map_err(|error| error.to_string())?;
+            tx.commit().map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        let reenabled = conn
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|error| error.to_string());
+        result?;
+        reenabled?;
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .map_err(|error| error.to_string())?;
+        if violations > 0 {
+            return Err(format!(
+                "Migration 3 left {violations} foreign-key violations."
+            ));
+        }
     }
     Ok(())
 }
@@ -523,20 +557,26 @@ pub fn apply_remote_changes(
         accepted_changes: 0,
         applied_columns: 0,
         new_rows: 0,
+        conflicts_resolved: 0,
     };
 
     for change in &sorted {
         let existing_max =
             get_max_field_hlc(&tx, &change.table_name, &change.row_id, &change.column_name)?;
-        if insert_change_if_absent(&tx, change)? {
+        let inserted = insert_change_if_absent(&tx, change)?;
+        if inserted {
             summary.accepted_changes += 1;
         }
 
-        let strictly_newer = match existing_max {
+        let strictly_newer = match &existing_max {
             None => true,
             Some(current) => change.hlc.as_str() > current.as_str(),
         };
         if !strictly_newer {
+            // A distinct older delta lost LWW to the version already stored.
+            if inserted && existing_max.is_some() {
+                summary.conflicts_resolved += 1;
+            }
             continue;
         }
 
@@ -697,6 +737,7 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragmas");
         conn.execute_batch(MIGRATION_V1_SQL).expect("schema");
         conn.execute_batch(MIGRATION_V2_SQL).expect("schema v2");
+        conn.execute_batch(MIGRATION_V3_SQL).expect("schema v3");
         conn
     }
 
@@ -811,6 +852,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(older.accepted_changes, 1);
+        assert_eq!(older.conflicts_resolved, 1);
         let (title, updated): (String, String) = conn
             .query_row(
                 "SELECT title, updated_hlc FROM transactions WHERE id = ?1",
@@ -823,6 +865,7 @@ mod tests {
 
         let duplicate = apply_remote_changes(&conn, &batch).unwrap();
         assert_eq!(duplicate.accepted_changes, 0);
+        assert_eq!(duplicate.conflicts_resolved, 0);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import {
   ArrowDownLeft,
@@ -16,11 +16,16 @@ import {
   canConvertCurrency,
   convertMinor,
 } from "@pita/shared-schema/finance";
-import { logoFallbackFor } from "@pita/ui-tokens";
+import { copy, logoFallbackFor, plainError } from "@pita/ui-tokens";
 import { BottomNav } from "../src/components/bottom-nav";
 import { getDashboardData } from "../src/domain/queries";
 import type { AccountSummary, DashboardData, TransactionListItem } from "../src/domain/types";
-import { formatDueLabel, formatShortDate } from "../src/lib/format";
+import { formatDueLabel, formatShortDate, formatSyncTime } from "../src/lib/format";
+import {
+  getLiveSyncSnapshot,
+  subscribeLiveSync,
+  type LiveSyncSnapshot,
+} from "../src/sync/live-sync";
 
 function approximateBase(amountMinor: number, currencyCode: string): string | null {
   if (currencyCode === BASELINE_CURRENCY) return null;
@@ -120,15 +125,22 @@ export default function HomeScreen() {
     }
   });
   const [error, setError] = useState<string | null>(null);
+  const liveSync = useSyncExternalStore(subscribeLiveSync, getLiveSyncSnapshot);
 
   const load = useCallback(() => {
     try {
       setData(getDashboardData());
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not read your balances. Try again."));
     }
   }, []);
+
+  const lastSyncedAt = liveSync.lastSyncedAt;
+  const pulledChanges = liveSync.lastResult?.desktop.pullInsertedChanges ?? 0;
+  useEffect(() => {
+    if (lastSyncedAt && pulledChanges > 0) load();
+  }, [lastSyncedAt, pulledChanges, load]);
 
   useFocusEffect(
     useCallback(() => {
@@ -168,7 +180,7 @@ export default function HomeScreen() {
         <Animated.View entering={FadeIn.duration(220)}>
           <View className="overflow-hidden rounded-2xl bg-accent p-5">
             <Text className="text-xs font-medium text-accent-foreground/75">
-              Net worth · {data.baseCurrency} baseline (estimated)
+              Net worth · estimated in {data.baseCurrency}
             </Text>
             <Text
               selectable
@@ -203,10 +215,8 @@ export default function HomeScreen() {
                 </Text>
               </View>
             </View>
-            <View className="mt-4 flex-row items-center justify-between">
-              <Text className="text-[11px] text-accent-foreground/70">
-                Offline · SQLCipher encrypted
-              </Text>
+            <View className="mt-4 flex-row items-center justify-between gap-2">
+              <HeroSyncStatus sync={liveSync} />
               <LockedPill count={data.localChangeCount} />
             </View>
           </View>
@@ -362,11 +372,47 @@ export default function HomeScreen() {
   );
 }
 
+function HeroSyncStatus({ sync }: { sync: LiveSyncSnapshot }) {
+  let label: string = copy.protection.localOnly;
+  let dotColor = "#A7D9C4";
+  if (sync.mode !== "local_only") {
+    if (sync.status === "syncing") {
+      label = copy.sync.syncingChanges;
+      dotColor = "#F4D58D";
+    } else if (sync.status === "success") {
+      const conflicts = sync.lastResult?.conflictsResolved ?? 0;
+      label =
+        conflicts > 0
+          ? `Synced · ${copy.changes.mergedConflicts(conflicts)}`
+          : copy.sync.syncedAt(formatSyncTime(sync.lastSyncedAt));
+      dotColor = "#8FD4B8";
+    } else if (sync.status === "error") {
+      label = copy.sync.needsAttention;
+      dotColor = "#F3B2A6";
+    } else {
+      label = copy.sync.waitingForDesktop;
+      dotColor = "#F4D58D";
+    }
+  }
+  return (
+    <View className="flex-1 flex-row items-center gap-1.5 pr-2">
+      <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
+      <Text
+        className="flex-1 text-[11px] text-accent-foreground/70"
+        numberOfLines={1}
+        accessibilityLabel={`Sync status: ${label}`}
+      >
+        {label}
+      </Text>
+    </View>
+  );
+}
+
 function LockedPill({ count }: { count: number }) {
   return (
     <View className="rounded-full bg-white/15 px-2.5 py-1">
       <Text className="text-[11px] font-medium text-accent-foreground">
-        {count} local {count === 1 ? "delta" : "deltas"}
+        {copy.changes.waitingToSync(count)}
       </Text>
     </View>
   );

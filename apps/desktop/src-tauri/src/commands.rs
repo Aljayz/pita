@@ -1,8 +1,10 @@
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 
-use rusqlite::Connection;
+use base64::Engine as _;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use tauri::State;
 
 use crate::keystore;
@@ -236,9 +238,19 @@ pub fn list_budgets(
     state: State<'_, Arc<AppState>>,
     period_start_ms: i64,
     period_end_ms: i64,
+    previous_start_ms: Option<i64>,
+    previous_end_ms: Option<i64>,
 ) -> Result<Vec<workbench::BudgetView>, String> {
+    let span = period_end_ms
+        .checked_sub(period_start_ms)
+        .ok_or_else(|| "Budget period range is invalid.".to_string())?;
+    if span <= 0 {
+        return Err("Budget period end must be after start.".to_string());
+    }
+    let previous_start = previous_start_ms.unwrap_or(period_start_ms - span);
+    let previous_end = previous_end_ms.unwrap_or(period_start_ms);
     with_conn(state.inner(), |conn, _device| {
-        workbench::list_budgets(conn, period_start_ms, period_end_ms)
+        workbench::list_budgets(conn, period_start_ms, period_end_ms, previous_start, previous_end)
     })
 }
 
@@ -379,6 +391,94 @@ pub fn list_sync_peers(
     Ok(sync_server::peer_views(state.inner()))
 }
 
+// ---------------------------------------------------------------------------
+// On-demand receipt media loading for the desktop workbench
+// ---------------------------------------------------------------------------
+
+const MAX_MEDIA_BLOB_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaBlobPayload {
+    pub sha256: String,
+    pub mime_type: String,
+    pub byte_size: usize,
+    pub base64: String,
+}
+
+fn is_valid_media_sha256(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn sniff_media_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.starts_with(b"%PDF-") {
+        "application/pdf"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn read_media_blob(state: &AppState, sha256: &str) -> Result<MediaBlobPayload, String> {
+    if !is_valid_media_sha256(sha256) {
+        return Err("Media id must be 64 lowercase hex characters.".to_string());
+    }
+    let path = state.media_dir.join(&sha256[0..2]).join(sha256);
+    let bytes = std::fs::read(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            "Receipt image is not stored on this desktop yet.".to_string()
+        } else {
+            format!("Failed to read receipt image: {error}")
+        }
+    })?;
+    if bytes.len() > MAX_MEDIA_BLOB_BYTES {
+        return Err("Receipt image exceeds the 16 MB limit.".to_string());
+    }
+    let digest = hex::encode(Sha256::digest(&bytes));
+    if digest != sha256 {
+        return Err("Receipt image failed its SHA-256 integrity check.".to_string());
+    }
+    let metadata_mime = state.db.lock().ok().and_then(|guard| {
+        guard.as_ref().and_then(|conn| {
+            conn.query_row(
+                "SELECT mime_type FROM media_assets WHERE sha256 = ?1",
+                [sha256],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
+    });
+    let mime_type = metadata_mime.unwrap_or_else(|| sniff_media_mime(&bytes).to_string());
+    Ok(MediaBlobPayload {
+        sha256: sha256.to_string(),
+        mime_type,
+        byte_size: bytes.len(),
+        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+/// Read a receipt blob from the local CAS, verify its SHA-256 and return it
+/// as base64 so the workbench can render it without exposing the media folder.
+#[tauri::command]
+pub fn get_media_blob(
+    state: State<'_, Arc<AppState>>,
+    sha256: String,
+) -> Result<MediaBlobPayload, String> {
+    read_media_blob(state.inner(), &sha256)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,5 +504,66 @@ mod tests {
         assert_eq!(classify_ipv4(Ipv4Addr::new(192, 168, 1, 20)).0, 1);
         assert_eq!(classify_ipv4(Ipv4Addr::new(10, 0, 0, 5)).1, "lan");
         assert_eq!(classify_ipv4(Ipv4Addr::new(8, 8, 8, 8)).1, "network");
+    }
+
+    fn media_test_state(media_dir: std::path::PathBuf) -> AppState {
+        AppState {
+            device_id: "desktop-test".to_string(),
+            app_version: "0.1.0".to_string(),
+            schema_version: crate::db::SCHEMA_VERSION,
+            db: std::sync::Mutex::new(None),
+            sync_secret: std::sync::RwLock::new(None),
+            media_dir,
+            data_dir: std::env::temp_dir(),
+            listener: std::sync::Mutex::new(sync_server::ListenerControl {
+                bind: String::new(),
+                bound_addr: None,
+                running: false,
+                status: "stopped".to_string(),
+                error: None,
+                shutdown: None,
+                generation: 0,
+            }),
+            peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
+            app_handle: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[test]
+    fn media_blob_verifies_digest_and_detects_mime() {
+        let unique = format!(
+            "pita-command-media-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let media_dir = std::env::temp_dir().join(unique);
+        let bytes: Vec<u8> = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4];
+        let sha256 = hex::encode(Sha256::digest(&bytes));
+        let path = media_dir.join(&sha256[0..2]).join(&sha256);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let state = media_test_state(media_dir.clone());
+
+        let blob = read_media_blob(&state, &sha256).expect("media blob");
+        assert_eq!(blob.sha256, sha256);
+        assert_eq!(blob.mime_type, "image/jpeg");
+        assert_eq!(blob.byte_size, bytes.len());
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD.decode(&blob.base64).unwrap(),
+            bytes
+        );
+
+        let missing_sha = "0".repeat(64);
+        assert!(read_media_blob(&state, &missing_sha).is_err());
+        assert!(read_media_blob(&state, "not-a-sha").is_err());
+
+        std::fs::write(&path, [0u8, 1u8, 2u8, 3u8]).unwrap();
+        assert!(read_media_blob(&state, &sha256)
+            .unwrap_err()
+            .contains("SHA-256"));
+        let _ = std::fs::remove_dir_all(media_dir);
     }
 }

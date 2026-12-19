@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LoaderCircle, Paperclip, Plus, Trash2 } from "lucide-react";
 import {
   getTransactionDetail,
+  getMediaBlob,
   createTransaction,
   updateTransaction,
   type AccountView,
@@ -10,8 +11,8 @@ import {
   type TransactionInput,
   type UpdateTransactionInput,
 } from "../api";
+import { plainError } from "@pita/ui-tokens";
 import {
-  formatShortHash,
   minorToInput,
   msFromDateInput,
   dateInputFromMs,
@@ -80,6 +81,10 @@ export function TransactionEditor({
   const [detail, setDetail] = useState<TransactionDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [receiptImageUrl, setReceiptImageUrl] = useState<string | null>(null);
+  const [receiptImageError, setReceiptImageError] = useState<string | null>(null);
+  const [receiptImageLoading, setReceiptImageLoading] = useState(false);
+  const [receiptReloadKey, setReceiptReloadKey] = useState(0);
 
   const [kind, setKind] = useState<"expense" | "income">("expense");
   const [accountId, setAccountId] = useState("");
@@ -142,7 +147,7 @@ export function TransactionEditor({
       })
       .catch((loadFailure: unknown) => {
         if (cancelled) return;
-        setLoadError(loadFailure instanceof Error ? loadFailure.message : String(loadFailure));
+        setLoadError(plainError(loadFailure, "Could not load this transaction. Close the window and try again."));
       })
       .finally(() => {
         if (!cancelled) setLoadingDetail(false);
@@ -304,7 +309,7 @@ export function TransactionEditor({
         }
         const result = await updateTransaction(transactionId, patch);
         if (result.changedColumns.length > 0) {
-          onSaved(`Transaction updated: ${result.changedColumns.join(", ")}`);
+          onSaved("Transaction updated.");
         } else {
           notify("ok", "No changes to save.");
           onClose();
@@ -326,7 +331,7 @@ export function TransactionEditor({
         onSaved("Transaction added to the ledger.");
       }
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the transaction. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -334,14 +339,52 @@ export function TransactionEditor({
 
   const detailReceipt = detail?.receiptSha256 ?? null;
 
+  useEffect(() => {
+    if (!open || !detailReceipt) {
+      setReceiptImageUrl(null);
+      setReceiptImageError(null);
+      setReceiptImageLoading(false);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setReceiptImageLoading(true);
+    setReceiptImageError(null);
+    setReceiptImageUrl(null);
+    void getMediaBlob(detailReceipt)
+      .then((blob) => {
+        if (cancelled) return;
+        const binary = atob(blob.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        objectUrl = URL.createObjectURL(
+          new Blob([bytes], { type: blob.mimeType || "application/octet-stream" }),
+        );
+        setReceiptImageUrl(objectUrl);
+      })
+      .catch((mediaError: unknown) => {
+        if (cancelled) return;
+        setReceiptImageError(plainError(mediaError, "Could not load the receipt photo. Try again."));
+      })
+      .finally(() => {
+        if (!cancelled) setReceiptImageLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [open, detailReceipt, receiptReloadKey]);
+
   return (
     <Modal
       open={open}
       title={editing ? "Edit transaction" : "New transaction"}
       subtitle={
         editing
-          ? "Only changed fields create field-level deltas in hlc_changes."
-          : "Amounts are parsed to integer minor units before hitting the database."
+          ? "Only the fields you change are saved and synced."
+          : "Track an expense or income for one of your accounts."
       }
       onClose={handleRequestClose}
       widthClass="max-w-3xl"
@@ -415,7 +458,7 @@ export function TransactionEditor({
                 parsedAmount && !parsedAmount.ok
                   ? parsedAmount.error
                   : amountText.trim().length > 0 && parsedAmount && parsedAmount.ok
-                    ? `${parsedAmount.minor} minor units · ${parsedAmount.preview}`
+                    ? parsedAmount.preview
                     : null
               }
               hint={amountText.trim().length === 0 ? "Try 42.50 or ₱1,250.50" : undefined}
@@ -484,7 +527,7 @@ export function TransactionEditor({
           </div>
 
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Tags (optional)" hint="Comma separated, stored as normalized tags">
+            <Field label="Tags (optional)" hint="Separate tags with commas">
               <Input
                 value={tags}
                 onChange={(event) => setTags(event.target.value)}
@@ -513,16 +556,44 @@ export function TransactionEditor({
                 ) : (
                   <span>No split items recorded.</span>
                 )}
-                {detailReceipt ? (
-                  <span className="inline-flex items-center gap-1 text-info">
-                    <Paperclip size={12} />
-                    Receipt SHA-256 {formatShortHash(detailReceipt, 16)}
-                  </span>
-                ) : null}
               </div>
+              {detailReceipt ? (
+                <div className="mt-3 rounded-lg border border-line bg-surface p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink">
+                      <Paperclip size={12} className="text-info" />
+                      Receipt
+                    </span>
+                  </div>
+                  {receiptImageLoading ? (
+                    <div className="flex h-40 items-center justify-center gap-2 text-xs text-muted">
+                      <LoaderCircle size={14} className="animate-spin" />
+                      Loading receipt image…
+                    </div>
+                  ) : receiptImageUrl ? (
+                    <img
+                      src={receiptImageUrl}
+                      alt={`Receipt attached to ${title || "transaction"}`}
+                      className="mx-auto max-h-72 rounded-lg border border-line bg-canvas object-contain"
+                    />
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-line bg-canvas px-3 py-3 text-xs text-muted">
+                      <span>
+                        {receiptImageError ?? "Receipt image is not stored on this desktop yet."}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setReceiptReloadKey((value) => value + 1)}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ) : null}
               <p className="mt-2 text-[11px] leading-4 text-muted">
-                Splits and receipts stay as recorded here. Saving changes to amount, category, title
-                or other fields emits only those column deltas.
+                Splits and receipts stay as recorded here. Your edits sync to your other devices.
               </p>
             </div>
           ) : (

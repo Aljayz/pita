@@ -10,7 +10,7 @@
       "bundleIdentifier": "com.pita.app",
       "supportsTablet": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "Pita uses the camera to photograph receipts and attach them to transactions."
+        "NSCameraUsageDescription": "Pita uses the camera to photograph receipts, attach them to transactions, and scan the desktop pairing QR code."
       }
     },
     "android": {
@@ -33,10 +33,11 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Pita uses the camera to photograph receipts and attach them to transactions."
+          "cameraPermission": "Pita uses the camera to photograph receipts, attach them to transactions, and scan the desktop pairing QR code."
         }
       ],
       "./plugins/with-r8-keep-rules",
+      "./plugins/with-release-hardening",
       "expo-background-task"
     ],
     "experiments": {

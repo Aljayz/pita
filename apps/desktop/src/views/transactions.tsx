@@ -15,6 +15,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { plainError } from "@pita/ui-tokens";
 import {
   bulkAssignCategory,
   deleteTransaction,
@@ -30,7 +31,6 @@ import {
   ErrorBanner,
   Input,
   Kbd,
-  Pill,
   Select,
   cx,
 } from "../components/primitives";
@@ -95,14 +95,11 @@ function AmountCell({
     try {
       const result = await updateTransaction(row.id, { amountMinor: parsed.minor });
       if (result.changedColumns.length > 0) {
-        notify(
-          "ok",
-          `Amount updated · field delta: ${result.changedColumns.join(", ")}`,
-        );
+        notify("ok", "Amount updated.");
         onChanged();
       }
     } catch (saveError) {
-      notify("error", saveError instanceof Error ? saveError.message : String(saveError));
+      notify("error", plainError(saveError, "Could not update the amount. Try again."));
     } finally {
       setSaving(false);
       finishingRef.current = false;
@@ -145,7 +142,7 @@ function AmountCell({
         event.stopPropagation();
         if (!saving) startEditing();
       }}
-      title="Click to edit amount inline"
+      title="Click to edit amount"
       aria-label={`Amount ${formatMinor(row.amountMinor, row.currencyCode)}. Click to edit inline.`}
       className={cx(
         "amount-value flex items-center justify-end gap-1 rounded-md px-1.5 py-1 text-right text-xs font-semibold transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35",
@@ -183,11 +180,11 @@ function CategoryCell({
     try {
       const result = await updateTransaction(row.id, { categoryId: nextCategoryId });
       if (result.changedColumns.length > 0) {
-        notify("ok", `Category updated · field delta: ${result.changedColumns.join(", ")}`);
+        notify("ok", "Category updated.");
         onChanged();
       }
     } catch (saveError) {
-      notify("error", saveError instanceof Error ? saveError.message : String(saveError));
+      notify("error", plainError(saveError, "Could not update the category. Try again."));
     } finally {
       setSaving(false);
     }
@@ -208,7 +205,7 @@ function CategoryCell({
         disabled={saving}
         onChange={(event) => void handleChange(event.target.value)}
         aria-label={`Category for ${row.title}`}
-        title="Assign category inline"
+        title="Choose category"
         className="min-w-0 flex-1 cursor-pointer truncate rounded-md border border-transparent bg-transparent px-1 py-1 text-xs text-ink transition-colors hover:border-line hover:bg-surface-muted focus:border-accent focus:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-60"
       >
         {!row.categoryId ? <option value="">Uncategorized</option> : null}
@@ -230,10 +227,12 @@ export function TransactionsView({
   accounts,
   categories,
   notify,
+  syncRevision = 0,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
+  syncRevision?: number;
 }) {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -309,7 +308,7 @@ export function TransactionsView({
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
     } catch (loadError) {
       if (seq !== seqRef.current) return;
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load transactions. Try again."));
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
@@ -327,13 +326,20 @@ export function TransactionsView({
       setHasMore(page.hasMore);
     } catch (loadError) {
       if (seq !== seqRef.current) return;
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load transactions. Try again."));
     }
   }, [buildFilter]);
 
   useEffect(() => {
     void loadFirstPage();
   }, [loadFirstPage]);
+
+  const lastSyncRevisionRef = useRef(syncRevision);
+  useEffect(() => {
+    if (syncRevision === lastSyncRevisionRef.current) return;
+    lastSyncRevisionRef.current = syncRevision;
+    void reloadPreserving();
+  }, [syncRevision, reloadPreserving]);
 
   useEffect(() => {
     const node = scrollRef.current;
@@ -365,7 +371,7 @@ export function TransactionsView({
       setHasMore(page.hasMore);
     } catch (loadError) {
       if (seq !== seqRef.current) return;
-      setError(loadError instanceof Error ? loadError.message : String(loadError));
+      setError(plainError(loadError, "Could not load more transactions. Try again."));
     } finally {
       loadingMoreRef.current = false;
       setLoadingMore(false);
@@ -396,14 +402,14 @@ export function TransactionsView({
     async (row: TransactionView) => {
       if (
         !window.confirm(
-          `Delete "${row.title}"? The transaction is soft deleted and a tombstone delta is appended to hlc_changes.`,
+          `Delete "${row.title}"? It will be removed from your ledger and from your synced devices.`,
         )
       ) {
         return;
       }
       try {
         await deleteTransaction(row.id);
-        notify("ok", `Soft deleted "${row.title}" · delta: deleted_at`);
+        notify("ok", `Deleted "${row.title}".`);
         setSelectedIds((current) => {
           if (!current.has(row.id)) return current;
           const next = new Set(current);
@@ -416,7 +422,7 @@ export function TransactionsView({
         }
         await reloadPreserving();
       } catch (deleteError) {
-        notify("error", deleteError instanceof Error ? deleteError.message : String(deleteError));
+        notify("error", plainError(deleteError, "Could not delete the transaction. Try again."));
       }
     },
     [notify, reloadPreserving],
@@ -430,15 +436,13 @@ export function TransactionsView({
       const categoryName = categories.find((category) => category.id === bulkCategoryId)?.name;
       notify(
         "ok",
-        `Assigned ${categoryName ?? "category"} · ${result.updatedCount} ${
-          result.updatedCount === 1 ? "transaction" : "transactions"
-        } updated with a category_id delta each.`,
+        `Moved ${result.updatedCount} ${result.updatedCount === 1 ? "transaction" : "transactions"} to ${categoryName ?? "the new category"}.`,
       );
       setSelectedIds(new Set());
       setBulkCategoryId("");
       await reloadPreserving();
     } catch (bulkError) {
-      notify("error", bulkError instanceof Error ? bulkError.message : String(bulkError));
+      notify("error", plainError(bulkError, "Could not update the selected transactions. Try again."));
     } finally {
       setBulkBusy(false);
     }
@@ -532,10 +536,9 @@ export function TransactionsView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-ink">Transactions</h1>
-            <Pill tone="neutral">Virtualized ledger</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            Inline edit amount or category. Every edit writes only the changed column delta.
+            Edit amounts or categories right in the list. Changes save automatically.
           </p>
         </div>
         <Button variant="primary" onClick={() => openEditor(null)}>
@@ -834,7 +837,7 @@ export function TransactionsView({
                           }}
                           className="flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-negative-soft hover:text-negative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
                           aria-label={`Delete ${row.title}`}
-                          title="Soft delete transaction (Delete)"
+                          title="Delete transaction (Delete)"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -863,7 +866,7 @@ export function TransactionsView({
                 <Kbd>e</Kbd> edit
               </span>
               <span className="inline-flex items-center gap-1">
-                <Kbd>Del</Kbd> soft delete
+                <Kbd>Del</Kbd> delete
               </span>
               <span className="inline-flex items-center gap-1">
                 <Kbd>/</Kbd> search

@@ -64,11 +64,13 @@ export function OverviewView({
   categories,
   notify,
   onNavigate,
+  syncRevision = 0,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
   onNavigate: (view: ViewKey) => void;
+  syncRevision?: number;
 }) {
   const [data, setData] = useState<OverviewPayload | null>(null);
   const [bills, setBills] = useState<RecurringBillView[]>([]);
@@ -97,7 +99,7 @@ export function OverviewView({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, syncRevision]);
 
   const stats = useMemo(() => {
     if (!data) {
@@ -205,7 +207,7 @@ export function OverviewView({
             <Pill tone="neutral">{month.label}</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            A live snapshot from your local encrypted ledger.
+            A live summary of your accounts, spending and bills.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -246,16 +248,16 @@ export function OverviewView({
                       {formatApproxBase(stats.netWorthBase)}
                     </div>
                     <p className="mt-2 max-w-md text-xs leading-5 text-muted">
-                      Estimated {BASELINE_CURRENCY} baseline across {stats.includedCount} included{" "}
-                      {stats.includedCount === 1 ? "account" : "accounts"}. Underlying balances stay
-                      in their native ISO-4217 minor units.
-                      {stats.missingNetWorth ? " Some currencies have no display rate and are not included." : ""}
+                      Estimated total in {BASELINE_CURRENCY} across {stats.includedCount} included{" "}
+                      {stats.includedCount === 1 ? "account" : "accounts"}. Each account keeps its
+                      own currency.
+                      {stats.missingNetWorth ? " Some currencies have no exchange rate and are not included." : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-4 border-t border-line pt-3 text-xs text-muted">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                      Local-first
+                      Works offline
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-muted/50" />
@@ -272,7 +274,7 @@ export function OverviewView({
                     value={formatApproxBase(stats.spentBase)}
                     hint={
                       stats.missingSpend
-                        ? "Some expenses use currencies without a display rate."
+                        ? "Some expenses use currencies with no exchange rate."
                         : "Expense transactions in the current month."
                     }
                     icon={<TrendingDown size={15} />}
@@ -283,7 +285,7 @@ export function OverviewView({
                     value={formatApproxBase(stats.incomeBase)}
                     hint={
                       stats.missingIncome
-                        ? "Some income uses currencies without a display rate."
+                        ? "Some income uses currencies with no exchange rate."
                         : "Income transactions in the current month."
                     }
                     icon={<TrendingUp size={15} />}

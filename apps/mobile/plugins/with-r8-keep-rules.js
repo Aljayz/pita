@@ -10,11 +10,16 @@ const { withDangerousMod } = require("expo/config-plugins");
 const fs = require("fs");
 const path = require("path");
 
-const MARKER = "// @pita/r8-keep-rules";
+const MARKER = "# @pita/r8-keep-rules";
 const RULES = `${MARKER}
 # WorkManager / Room constructors used by expo-background-task.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { <init>(); }
+# SQLCipher JNI bridge used by expo-sqlite.
+-keep class net.sqlcipher.** { *; }
+-keep class net.zetetic.** { *; }
+# MMKV native bridge.
+-keep class com.tencent.mmkv.** { *; }
 `;
 
 module.exports = function withR8KeepRules(config) {
@@ -32,14 +37,22 @@ module.exports = function withR8KeepRules(config) {
       } catch {
         existing = "";
       }
-      if (!existing.includes(MARKER)) {
+      // Repair the legacy invalid "//" marker from earlier plugin versions.
+      const normalized = existing.replace(
+        /^\/\/\s*@pita\/r8-keep-rules\s*$/m,
+        MARKER,
+      );
+      if (!normalized.includes(MARKER)) {
         await fs.promises.mkdir(path.dirname(proguardPath), { recursive: true });
-        const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+        const prefix =
+          normalized.length > 0 && !normalized.endsWith("\n") ? "\n" : "";
         await fs.promises.writeFile(
           proguardPath,
-          `${existing}${prefix}\n${RULES}`,
+          `${normalized}${prefix}\n${RULES}`,
           "utf8",
         );
+      } else if (normalized !== existing) {
+        await fs.promises.writeFile(proguardPath, normalized, "utf8");
       }
       return cfg;
     },

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const DDL = readFileSync(new URL("../migrations/0000_initial.sql", import.meta.url), "utf8");
 const DDL_V2 = readFileSync(new URL("../migrations/0001_transaction_tags.sql", import.meta.url), "utf8");
+const DDL_V3 = readFileSync(new URL("../migrations/0002_budget_periods.sql", import.meta.url), "utf8");
 
 const EXPECTED_TABLES = [
   "accounts",
@@ -51,6 +52,7 @@ describe("canonical SQLite DDL (0000_initial.sql)", () => {
     db.run("PRAGMA foreign_keys = ON;");
     db.run(DDL);
     db.run(DDL_V2);
+    db.run(DDL_V3);
   });
 
   afterAll(() => {
@@ -104,6 +106,29 @@ describe("canonical SQLite DDL (0000_initial.sql)", () => {
   it("adds the Phase 4 transaction tags column through migration 0001", () => {
     const txColumns = all(db, "PRAGMA table_info(transactions)").map((col) => String(col.name));
     expect(txColumns).toContain("tags");
+  });
+
+  it("allows quarterly and annual budgets while preserving existing budget rows", () => {
+    db.run(
+      "INSERT INTO budgets (id, name, period_type, start_day, currency_code, rollover_enabled, total_limit_minor, updated_hlc) VALUES ('bud-legacy', 'Monthly', 'monthly', 5, 'PHP', 1, 100000, 'h-legacy')",
+    );
+    db.run(
+      "INSERT INTO budgets (id, name, period_type, currency_code, updated_hlc) VALUES ('bud-q', 'Quarterly', 'quarterly', 'PHP', 'h-q')",
+    );
+    db.run(
+      "INSERT INTO budgets (id, name, period_type, currency_code, updated_hlc) VALUES ('bud-a', 'Annual', 'annual', 'PHP', 'h-a')",
+    );
+    const rows = all(db, "SELECT id, name, period_type FROM budgets ORDER BY id");
+    expect(rows).toEqual([
+      { id: "bud-a", name: "Annual", period_type: "annual" },
+      { id: "bud-legacy", name: "Monthly", period_type: "monthly" },
+      { id: "bud-q", name: "Quarterly", period_type: "quarterly" },
+    ]);
+    expect(() =>
+      db.run(
+        "INSERT INTO budgets (id, name, period_type, currency_code, updated_hlc) VALUES ('bud-bad', 'Bad', 'yearly', 'PHP', 'h-bad')",
+      ),
+    ).toThrow();
   });
 
   it("stores money as INTEGER minor units", () => {

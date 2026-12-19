@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useFocusEffect } from "expo-router";
 import {
   Camera,
@@ -27,6 +27,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isValidPairingSecret, parsePairingQr } from "@pita/validation";
+import { copy, plainCloudError, plainError, SCAN_QR_ERROR } from "@pita/ui-tokens";
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -37,7 +38,6 @@ import Animated, {
 } from "react-native-reanimated";
 import type { SyncMode } from "@pita/sync-core";
 import { BottomNav } from "../../src/components/bottom-nav";
-import { getPitaDatabase } from "../../src/db/startup";
 import { countLocalChanges, listSyncCursors } from "../../src/domain/queries";
 import type { SyncCursorView } from "../../src/domain/types";
 import { getOrCreateDeviceId } from "../../src/lib/device-id";
@@ -57,20 +57,24 @@ import {
 } from "../../src/lib/secure-store";
 import { testSupabaseConnection } from "../../src/lib/supabase";
 import { createDesktopP2PClient } from "../../src/sync/p2p-client";
-import { createMobileSupabaseRelay } from "../../src/sync/cloud-relay";
-import { createMobileSyncEngine } from "../../src/sync/sync-engine";
+import {
+  getLiveSyncSnapshot,
+  runLiveP2PSync,
+  subscribeLiveSync,
+  triggerLiveSync,
+} from "../../src/sync/live-sync";
 
 const SYNC_MODES: Array<{ value: SyncMode; label: string; description: string }> = [
-  { value: "local_only", label: "Local only", description: "No network sync. Data stays on this device." },
+  { value: "local_only", label: "Local only", description: "No network sync. Your data stays on this phone." },
   {
     value: "tailscale_only",
-    label: "Desktop P2P",
-    description: "Signed direct sync to your desktop over Tailscale or local network.",
+    label: "Desktop sync",
+    description: "Sync directly with your own desktop on the same network or over Tailscale.",
   },
   {
     value: "tailscale_plus_cloud",
-    label: "P2P + Cloud",
-    description: "Desktop P2P plus your own optional Supabase relay.",
+    label: "Desktop + cloud",
+    description: "Sync with your desktop and your own optional Supabase cloud project.",
   },
 ];
 
@@ -153,6 +157,8 @@ export default function SyncSettingsScreen() {
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const liveSync = useSyncExternalStore(subscribeLiveSync, getLiveSyncSnapshot);
 
   const pulse = useSharedValue(1);
   useEffect(() => {
@@ -174,7 +180,7 @@ export default function SyncSettingsScreen() {
       setCursors(listSyncCursors());
       setLocalChanges(countLocalChanges());
     } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : String(refreshError));
+      setError(plainError(refreshError, "Could not read your sync status. Try again."));
     }
   }, []);
 
@@ -203,7 +209,7 @@ export default function SyncSettingsScreen() {
           refreshLocalState();
         } catch (focusError) {
           if (!cancelled) {
-            setError(focusError instanceof Error ? focusError.message : String(focusError));
+            setError(plainError(focusError, "Could not load your sync settings. Try again."));
           }
         }
       })();
@@ -213,16 +219,43 @@ export default function SyncSettingsScreen() {
     }, [refreshLocalState]),
   );
 
+  useEffect(() => {
+    const result = liveSync.lastResult;
+    if (!result) return;
+    const activity =
+      result.desktop.pullReceived +
+      result.desktop.pushedChanges +
+      (result.cloud ? result.cloud.pullReceived + result.cloud.pushedChanges : 0);
+    if (activity > 0) refreshLocalState();
+  }, [liveSync.lastResult, liveSync.lastSyncedAt, refreshLocalState]);
+
+  useEffect(() => {
+    if (liveSync.mode === "local_only") return;
+    if (liveSync.status === "success" && liveSync.lastSyncedAt) {
+      setPeerState("online");
+      setPeerDetail(`Connected · last sync ${formatSyncTime(liveSync.lastSyncedAt)}`);
+    } else if (liveSync.status === "error" && liveSync.lastError) {
+      setPeerState("offline");
+      setPeerDetail(
+        plainError(
+          liveSync.lastError,
+          "Could not reach the desktop. Check that the desktop app is open and on the same network, then try again.",
+        ),
+      );
+    }
+  }, [liveSync.lastError, liveSync.lastSyncedAt, liveSync.mode, liveSync.status]);
+
   const applyMode = (next: SyncMode) => {
     setMode(next);
     setSyncMode(next);
     setFeedback(null);
+    if (next !== "local_only") triggerLiveSync();
   };
 
   const normalizeDesktopUrl = (): string => {
     const url = desktopUrl.trim().replace(/\/+$/, "");
     if (!DESKTOP_URL_PATTERN.test(url)) {
-      throw new Error("Desktop URL must start with http:// or https://, e.g. http://100.64.0.10:47821.");
+      throw new Error("Enter the desktop address starting with http:// or https://, for example http://100.64.0.10:47821.");
     }
     return url;
   };
@@ -236,14 +269,14 @@ export default function SyncSettingsScreen() {
       const url = normalizeDesktopUrl();
       const secret = pairingSecret.trim();
       if (!isValidPairingSecret(secret)) {
-        throw new Error("Pairing secret must be 16 to 256 printable characters with no spaces.");
+        throw new Error("Pairing code must be 16 to 256 characters with no spaces.");
       }
       setDesktopSyncUrl(url);
       setDesktopUrl(url);
       await setPairingSecret(secret);
-      setFeedback("Desktop peer settings saved securely on this device.");
+      setFeedback("Desktop connection saved on this device.");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the desktop connection. Try again."));
     } finally {
       setSavingPeer(false);
     }
@@ -255,11 +288,11 @@ export default function SyncSettingsScreen() {
     try {
       url = normalizeDesktopUrl();
     } catch (checkError) {
-      setError(checkError instanceof Error ? checkError.message : String(checkError));
+      setError(plainError(checkError, "Enter a valid desktop address and try again."));
       return;
     }
     setPeerState("checking");
-    setPeerDetail("Checking /v1/health…");
+    setPeerDetail("Checking connection…");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
@@ -267,22 +300,16 @@ export default function SyncSettingsScreen() {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
-      const payload = (await response.json()) as {
-        device_id?: unknown;
-        schema_version?: unknown;
-      };
+      await response.json();
       setPeerState("online");
-      setPeerDetail(
-        `Desktop ${typeof payload.device_id === "string" ? payload.device_id : "peer"} · schema v${String(payload.schema_version ?? "?")}`,
-      );
+      setPeerDetail("Desktop found and ready to sync.");
     } catch (checkError) {
       setPeerState("offline");
       setPeerDetail(
-        checkError instanceof Error && checkError.name === "AbortError"
-          ? "Timed out after 5 seconds."
-          : checkError instanceof Error
-            ? checkError.message
-            : String(checkError),
+        plainError(
+          checkError,
+          "Could not reach the desktop. Check that the desktop app is open and on the same network, then try again.",
+        ),
       );
     } finally {
       clearTimeout(timer);
@@ -297,48 +324,64 @@ export default function SyncSettingsScreen() {
     try {
       const activeMode = getSyncMode();
       if (activeMode === "local_only") {
-        throw new Error("Sync mode is Local only. Choose Desktop P2P or P2P + Cloud to sync.");
+        throw new Error("Sync is off. Choose Desktop sync or Desktop + cloud to turn it on.");
       }
-      const id = await getOrCreateDeviceId();
-      const engine = createMobileSyncEngine({ database: getPitaDatabase(), deviceId: id });
-      const parts: string[] = [];
-
       const url = normalizeDesktopUrl();
       const secret = pairingSecret.trim();
       if (!isValidPairingSecret(secret)) {
-        throw new Error("Enter a valid desktop pairing secret before syncing.");
+        throw new Error("Enter a valid pairing code before syncing.");
       }
       setDesktopSyncUrl(url);
       await setPairingSecret(secret);
-      const client = createDesktopP2PClient({
-        baseUrl: url,
-        localDeviceId: id,
+      const result = await runLiveP2PSync({
+        manual: true,
+        mode: activeMode,
+        desktopUrl: url,
         pairingSecret: secret,
       });
-      const desktopCycle = await engine.syncWithPeer(client.peerKey, client);
-      parts.push(
-        `Desktop pulled ${desktopCycle.pull.received} and pushed ${desktopCycle.push.pushedChanges} deltas`,
-      );
-
-      if (activeMode === "tailscale_plus_cloud") {
-        const credentials = await loadSupabaseCredentials();
-        if (!credentials) {
-          throw new Error("Desktop sync finished, but no Supabase credentials are saved.");
-        }
-        const relay = createMobileSupabaseRelay({
-          projectUrl: credentials.projectUrl,
-          publishableKey: credentials.publishableKey,
-          userAccessToken: credentials.userAccessToken ?? null,
-        });
-        const cloudCycle = await engine.syncWithPeer(relay.peerKey, relay);
+      if (!result) {
+        throw new Error("Sync did not run. Check the desktop connection settings.");
+      }
+      setPeerState("online");
+      setPeerDetail("Connected to your desktop");
+      const parts: string[] = [
+        `Received ${copy.changes.count(result.desktop.pullReceived)} from desktop and sent ${copy.changes.count(result.desktop.pushedChanges)}`,
+      ];
+      if (result.desktop.conflictsResolved > 0) {
+        parts.push(copy.changes.mergedConflicts(result.desktop.conflictsResolved));
+      }
+      if (result.desktop.mediaUploaded > 0) {
         parts.push(
-          `Cloud pulled ${cloudCycle.pull.received} and pushed ${cloudCycle.push.pushedChanges} deltas`,
+          `uploaded ${result.desktop.mediaUploaded} receipt ${
+            result.desktop.mediaUploaded === 1 ? "photo" : "photos"
+          }`,
+        );
+      } else if (result.desktop.mediaAlreadyPresent > 0) {
+        parts.push(
+          `${result.desktop.mediaAlreadyPresent} receipt ${
+            result.desktop.mediaAlreadyPresent === 1 ? "photo" : "photos"
+          } already on desktop`,
         );
       }
-
+      if (result.desktop.mediaErrors.length > 0) {
+        parts.push("some receipt photos could not be sent");
+      }
+      if (result.cloud) {
+        parts.push(
+          `Received ${copy.changes.count(result.cloud.pullReceived)} from cloud and sent ${copy.changes.count(result.cloud.pushedChanges)}`,
+        );
+        if (result.cloud.conflictsResolved > 0) {
+          parts.push(copy.changes.mergedConflicts(result.cloud.conflictsResolved));
+        }
+      }
       setFeedback(parts.join(" · "));
     } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : String(syncError));
+      setError(
+        plainError(
+          syncError,
+          "Sync could not finish. Check that the desktop app is open and on the same network, then try again.",
+        ),
+      );
     } finally {
       refreshLocalState();
       setSyncing(false);
@@ -377,18 +420,17 @@ export default function SyncSettingsScreen() {
   const pairFromQr = async (raw: string) => {
     const parsed = parsePairingQr(raw);
     if (!parsed.ok) {
-      setScannerError(parsed.error);
+      setScannerError(SCAN_QR_ERROR);
       return;
     }
 
-    const { endpoint, secret, deviceId: desktopDeviceId } = parsed.payload;
-    const pairStartedAt = Date.now();
+    const { endpoint, secret } = parsed.payload;
     setScannerOpen(false);
     setScannerError(null);
     setError(null);
     setFeedback(null);
     setPeerState("checking");
-    setPeerDetail("Verifying HMAC-signed P2P connection…");
+    setPeerDetail("Checking the desktop connection…");
 
     try {
       const id = deviceId || (await getOrCreateDeviceId());
@@ -405,18 +447,22 @@ export default function SyncSettingsScreen() {
         localDeviceId: id,
         pairingSecret: secret,
       });
-      const { latencyMs } = await client.verifyPairing(5000);
-      const elapsedMs = Date.now() - pairStartedAt;
+      await client.verifyPairing(5000);
       setPeerState("online");
-      setPeerDetail(
-        `HMAC verified · desktop ${desktopDeviceId ?? "peer"} · ${latencyMs} ms`,
-      );
-      setFeedback(`Paired from desktop QR and verified HMAC in ${elapsedMs} ms.`);
+      setPeerDetail("Connected to your desktop");
+      setFeedback("Paired with your desktop. Your changes will sync automatically.");
+      triggerLiveSync();
     } catch (pairError) {
-      const message = pairError instanceof Error ? pairError.message : String(pairError);
       setPeerState("offline");
-      setPeerDetail(message);
-      setError(`Pairing saved, but the signed connection check failed: ${message}`);
+      setPeerDetail(
+        plainError(
+          pairError,
+          "Could not reach the desktop. Check that the desktop app is open and on the same network, then try again.",
+        ),
+      );
+      setError(
+        "Pairing code saved, but Pita could not connect to the desktop. Check that the desktop app is open and on the same network, then try again.",
+      );
     } finally {
       scanLockedRef.current = false;
       setScanLocked(false);
@@ -463,9 +509,9 @@ export default function SyncSettingsScreen() {
       setSupabaseUrl(saved.projectUrl);
       setSupabaseKey(saved.publishableKey);
       setHasStoredSupabase(true);
-      setCloudMessage("Supabase credentials saved securely on this device.");
+      setCloudMessage("Cloud sync settings saved on this device.");
     } catch (saveError) {
-      setCloudError(saveError instanceof Error ? saveError.message : String(saveError));
+      setCloudError(plainCloudError(saveError));
     } finally {
       setCloudBusy(false);
     }
@@ -480,11 +526,9 @@ export default function SyncSettingsScreen() {
       setHasStoredSupabase(false);
       setSupabaseUrl("");
       setSupabaseKey("");
-      setCloudMessage("Cloud relay disconnected. Local data was not touched.");
+      setCloudMessage("Cloud sync disconnected. Your data on this device did not change.");
     } catch (disconnectError) {
-      setCloudError(
-        disconnectError instanceof Error ? disconnectError.message : String(disconnectError),
-      );
+      setCloudError(plainError(disconnectError, "Could not disconnect cloud sync. Try again."));
     } finally {
       setCloudBusy(false);
     }
@@ -498,6 +542,27 @@ export default function SyncSettingsScreen() {
         : peerState === "checking"
           ? "#9A6700"
           : "#5B6B63";
+  const liveSyncDotColor =
+    mode === "local_only"
+      ? "#5B6B63"
+      : liveSync.status === "success"
+        ? "#1D7A46"
+        : liveSync.status === "syncing"
+          ? "#9A6700"
+          : liveSync.status === "error"
+            ? "#B23A2B"
+            : "#5B6B63";
+  const liveSyncLabel =
+    mode === "local_only"
+      ? "Local only"
+      : liveSync.status === "syncing"
+        ? copy.sync.syncingChanges
+        : liveSync.status === "success"
+          ? copy.sync.syncedAt(formatSyncTime(liveSync.lastSyncedAt))
+          : liveSync.status === "error"
+            ? copy.sync.needsAttention
+            : copy.sync.waitingForDesktop;
+  const liveSyncConflicts = liveSync.lastResult?.conflictsResolved ?? 0;
 
   return (
     <View className="flex-1 bg-canvas">
@@ -508,14 +573,27 @@ export default function SyncSettingsScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View className="rounded-xl border border-line bg-surface p-4">
-          <SectionTitle>This device</SectionTitle>
-          <Text selectable className="mt-2 font-mono text-sm text-ink">
-            {deviceId || "Loading device id…"}
+          <SectionTitle>This phone</SectionTitle>
+          <Text className="mt-2 text-sm font-semibold text-ink">
+            {copy.protection.protectedOnDevice}
           </Text>
           <Text className="mt-1 text-xs text-muted">
-            {localChanges} local {localChanges === 1 ? "delta" : "deltas"} in the sync log ·
-            SQLCipher encrypted
+            {copy.changes.waitingToSync(localChanges)}
           </Text>
+          <View className="mt-3 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+            <View className="flex-row items-center gap-1.5">
+              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: liveSyncDotColor }} />
+              <Text className="text-xs font-medium text-ink">{liveSyncLabel}</Text>
+            </View>
+            {mode !== "local_only" && localChanges > 0 ? (
+              <Text className="text-xs text-muted">{copy.changes.waitingToSync(localChanges)}</Text>
+            ) : null}
+          </View>
+          {liveSyncConflicts > 0 ? (
+            <Text selectable className="mt-1.5 text-xs text-muted">
+              Last sync: {copy.changes.mergedConflicts(liveSyncConflicts)}.
+            </Text>
+          ) : null}
         </View>
 
         <View className="gap-2">
@@ -549,12 +627,10 @@ export default function SyncSettingsScreen() {
         <View className="gap-3 rounded-xl border border-line bg-surface p-4">
           <View className="flex-row items-center gap-2">
             <Laptop size={16} color="#0E6B4E" />
-            <Text className="text-base font-semibold text-ink">Desktop peer</Text>
+            <Text className="text-base font-semibold text-ink">{copy.sync.desktopName}</Text>
           </View>
           <Text className="text-xs leading-4 text-muted">
-            Scan the desktop pairing QR code, or enter your desktop Tailscale or local
-            address manually. Requests are signed with HMAC-SHA256 using the shared pairing
-            secret.
+            Scan the QR code on your desktop, or enter its address and pairing code below.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -562,7 +638,7 @@ export default function SyncSettingsScreen() {
             className="flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3 active:opacity-85"
           >
             <QrCode size={17} color="#FFFFFF" />
-            <Text className="text-sm font-semibold text-accent-foreground">Scan desktop QR</Text>
+            <Text className="text-sm font-semibold text-accent-foreground">Scan desktop QR code</Text>
           </Pressable>
           <View className="flex-row items-center gap-2">
             <View className="h-px flex-1 bg-line" />
@@ -578,15 +654,15 @@ export default function SyncSettingsScreen() {
             autoCorrect={false}
             keyboardType="url"
             className="rounded-xl border border-line bg-canvas px-4 py-3 font-mono text-sm text-ink"
-            accessibilityLabel="Desktop sync URL"
+            accessibilityLabel="Desktop address"
           />
           <SecretInput
             value={pairingSecret}
             onChangeText={setPairingSecretState}
             visible={showPairingSecret}
             onToggleVisible={() => setShowPairingSecret((current) => !current)}
-            placeholder="Pairing secret (min 16 characters)"
-            accessibilityLabel="Pairing secret"
+            placeholder="Pairing code (16+ characters)"
+            accessibilityLabel="Pairing code"
           />
           <View className="flex-row gap-2">
             <Pressable
@@ -596,7 +672,7 @@ export default function SyncSettingsScreen() {
               className="flex-1 items-center rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted disabled:opacity-60"
             >
               <Text className="text-sm font-semibold text-ink">
-                {savingPeer ? "Saving…" : "Save peer"}
+                {savingPeer ? "Saving…" : "Save desktop"}
               </Text>
             </Pressable>
             <Pressable
@@ -612,7 +688,7 @@ export default function SyncSettingsScreen() {
                 <RefreshCw size={15} color="#5B6B63" />
               )}
               <Text className="text-sm font-semibold text-ink">
-                {peerState === "checking" ? "Checking…" : "Check peer"}
+                {peerState === "checking" ? "Checking…" : "Check connection"}
               </Text>
             </Pressable>
           </View>
@@ -620,7 +696,7 @@ export default function SyncSettingsScreen() {
             <View className="h-2 w-2 rounded-full" style={{ backgroundColor: peerDotColor }} />
             <Text selectable className="flex-1 text-xs text-muted">
               {peerState === "idle"
-                ? "Peer status unknown. Save and check to test the connection."
+                ? "Connection not checked yet. Save, then check the connection."
                 : peerDetail}
             </Text>
           </View>
@@ -640,13 +716,13 @@ export default function SyncSettingsScreen() {
                 <RefreshCw size={17} color="#FFFFFF" strokeWidth={2.2} />
               )}
               <Text className="text-sm font-semibold text-accent-foreground">
-                {syncing ? "Syncing deltas…" : "Sync now"}
+                {syncing ? copy.sync.syncingChanges : copy.sync.syncNow}
               </Text>
             </Pressable>
           </Animated.View>
           {mode === "local_only" ? (
             <Text className="text-center text-xs text-muted">
-              Select Desktop P2P or P2P + Cloud to enable sync.
+              Choose Desktop sync or Desktop + cloud to turn on sync.
             </Text>
           ) : null}
         </View>
@@ -668,47 +744,11 @@ export default function SyncSettingsScreen() {
           </View>
         ) : null}
 
-        <View className="gap-2">
-          <SectionTitle>Sync cursors</SectionTitle>
-          {cursors.length === 0 ? (
-            <View className="rounded-xl border border-dashed border-line bg-surface px-4 py-5">
-              <Text className="text-center text-sm text-muted">
-                No peers synced yet. Your first completed sync records a cursor here.
-              </Text>
-            </View>
-          ) : (
-            <View className="overflow-hidden rounded-xl border border-line bg-surface">
-              {cursors.map((cursor) => (
-                <View
-                  key={cursor.peerKey}
-                  className="gap-1 border-b border-line px-4 py-3 last:border-b-0"
-                >
-                  <View className="flex-row items-center justify-between">
-                    <Text className="flex-1 pr-3 font-mono text-xs font-semibold text-ink" numberOfLines={1}>
-                      {cursor.peerKey}
-                    </Text>
-                    <Text className="text-xs text-muted">{formatSyncTime(cursor.lastSuccessAt)}</Text>
-                  </View>
-                  <Text className="text-[11px] text-muted" style={{ fontVariant: ["tabular-nums"] }}>
-                    pull {formatShortHash(cursor.lastPulledHlc ?? "—", 18)} · push{" "}
-                    {formatShortHash(cursor.lastPushedHlc ?? "—", 18)}
-                  </Text>
-                  {cursor.lastError ? (
-                    <Text selectable className="text-xs text-negative" numberOfLines={2}>
-                      Last error: {cursor.lastError}
-                    </Text>
-                  ) : null}
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
-
         <View className="gap-3 rounded-xl border border-line bg-surface p-4">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
               <Cloud size={16} color="#1F5F86" />
-              <Text className="text-base font-semibold text-ink">Cloud relay (optional)</Text>
+              <Text className="text-base font-semibold text-ink">Cloud sync (optional)</Text>
             </View>
             {hasStoredSupabase ? (
               <View className="rounded-full bg-positive-soft px-2 py-0.5">
@@ -717,8 +757,8 @@ export default function SyncSettingsScreen() {
             ) : null}
           </View>
           <Text className="text-xs leading-4 text-muted">
-            Bring your own Supabase project. Only publishable keys starting with{" "}
-            sb_publishable_ are accepted. Never paste an sb_secret_ or service_role key.
+            Connect your own Supabase project for optional cloud sync. Use the publishable
+            key that starts with sb_publishable_. Never paste a secret or service key here.
           </Text>
           <TextInput
             value={supabaseUrl}
@@ -729,7 +769,7 @@ export default function SyncSettingsScreen() {
             autoCorrect={false}
             keyboardType="url"
             className="rounded-xl border border-line bg-canvas px-4 py-3 font-mono text-sm text-ink"
-            accessibilityLabel="Supabase project URL"
+            accessibilityLabel="Supabase project address"
           />
           <SecretInput
             value={supabaseKey}
@@ -754,7 +794,7 @@ export default function SyncSettingsScreen() {
               onPress={() => void handleSaveCloud()}
               className="flex-1 items-center rounded-xl bg-accent py-2.5 active:opacity-85 disabled:opacity-60"
             >
-              <Text className="text-sm font-semibold text-accent-foreground">Save key</Text>
+              <Text className="text-sm font-semibold text-accent-foreground">Save</Text>
             </Pressable>
           </View>
           {hasStoredSupabase ? (
@@ -765,7 +805,7 @@ export default function SyncSettingsScreen() {
               className="flex-row items-center justify-center gap-1.5 rounded-xl border border-line py-2.5 active:bg-negative-soft disabled:opacity-60"
             >
               <Unplug size={15} color="#B23A2B" />
-              <Text className="text-sm font-semibold text-negative">Disconnect cloud relay</Text>
+              <Text className="text-sm font-semibold text-negative">Disconnect cloud sync</Text>
             </Pressable>
           ) : null}
           {cloudMessage ? (
@@ -777,6 +817,84 @@ export default function SyncSettingsScreen() {
             <Text selectable className="text-xs text-negative">
               {cloudError}
             </Text>
+          ) : null}
+        </View>
+
+        <View className="gap-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showAdvanced }}
+            onPress={() => setShowAdvanced((current) => !current)}
+            className="flex-row items-center justify-between rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+          >
+            <Text className="text-sm font-semibold text-ink">{copy.advanced.title}</Text>
+            <Text className="text-xs text-muted">
+              {showAdvanced ? copy.advanced.hide : copy.advanced.show}
+            </Text>
+          </Pressable>
+          {showAdvanced ? (
+            <View className="gap-4 rounded-xl border border-line bg-surface p-4">
+              <View>
+                <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Device ID
+                </Text>
+                <Text selectable className="mt-1 font-mono text-xs text-ink">
+                  {deviceId || "Loading device id…"}
+                </Text>
+              </View>
+              <View>
+                <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Local storage
+                </Text>
+                <Text className="mt-1 text-xs text-muted">{copy.advanced.sqlcipher}</Text>
+                <Text className="mt-1 text-xs text-muted">
+                  {copy.changes.pendingDeltas(localChanges)} · outbox table hlc_changes
+                </Text>
+              </View>
+              <View>
+                <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Protocol
+                </Text>
+                <Text className="mt-1 text-xs leading-4 text-muted">{copy.advanced.transport}</Text>
+                <Text className="mt-1 text-xs text-muted">
+                  Last error: {liveSync.lastError ?? "none"}
+                </Text>
+              </View>
+              <View>
+                <Text className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Sync cursors
+                </Text>
+                {cursors.length === 0 ? (
+                  <Text className="mt-1 text-xs text-muted">
+                    No sync cursors recorded. The first completed sync writes one per peer.
+                  </Text>
+                ) : (
+                  <View className="mt-1 gap-2">
+                    {cursors.map((cursor) => (
+                      <View key={cursor.peerKey} className="gap-1 border-b border-line pb-2 last:border-b-0 last:pb-0">
+                        <View className="flex-row items-center justify-between">
+                          <Text className="flex-1 pr-3 font-mono text-xs font-semibold text-ink" numberOfLines={1}>
+                            {cursor.peerKey}
+                          </Text>
+                          <Text className="text-xs text-muted">
+                            {formatSyncTime(cursor.lastSuccessAt)}
+                          </Text>
+                        </View>
+                        <Text className="text-[11px] text-muted" style={{ fontVariant: ["tabular-nums"] }}>
+                          pull {formatShortHash(cursor.lastPulledHlc ?? "—", 18)} · push{" "}
+                          {formatShortHash(cursor.lastPushedHlc ?? "—", 18)}
+                        </Text>
+                        {cursor.lastError ? (
+                          <Text selectable className="text-xs text-negative" numberOfLines={2}>
+                            Last error: {cursor.lastError}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            </View>
           ) : null}
         </View>
       </ScrollView>
@@ -792,9 +910,9 @@ export default function SyncSettingsScreen() {
         <View className="flex-1 bg-ink" style={{ paddingTop: insets.top }}>
           <View className="flex-row items-center justify-between px-5 py-4">
             <View className="flex-1 pr-3">
-              <Text className="text-base font-semibold text-white">Scan desktop QR</Text>
+              <Text className="text-base font-semibold text-white">Scan desktop QR code</Text>
               <Text className="mt-0.5 text-xs text-white/65">
-                On Desktop open Sync Peers → Show pairing QR
+                On your desktop, open Sync and select Show pairing QR code.
               </Text>
             </View>
             <Pressable
@@ -813,7 +931,7 @@ export default function SyncSettingsScreen() {
                 <Camera size={28} color="#FFFFFF" />
               </View>
               <Text selectable className="text-center text-sm leading-5 text-white">
-                Pita needs camera access to scan the desktop pairing QR code.
+                Pita needs camera access to scan the QR code on your desktop.
               </Text>
               {cameraPermission?.canAskAgain === false ? (
                 <Text selectable className="text-center text-xs leading-4 text-white/60">
@@ -829,8 +947,7 @@ export default function SyncSettingsScreen() {
                 <Text className="text-sm font-semibold text-ink">Allow camera</Text>
               </Pressable>
               <Text className="text-center text-xs leading-4 text-white/60">
-                The pairing QR contains the desktop endpoint and HMAC secret. Scan only your own
-                desktop.
+                The QR code contains your pairing code. Scan only your own desktop.
               </Text>
             </View>
           ) : (
@@ -870,8 +987,8 @@ export default function SyncSettingsScreen() {
                       Align the desktop QR code inside the frame.
                     </Text>
                     <Text className="mt-1 text-center text-xs leading-4 text-white/65">
-                      Pita stores the endpoint and HMAC secret in SecureStore, then verifies the
-                      signed link within 5 seconds.
+                      Pita saves the desktop address and pairing code on this phone, then checks
+                      the connection.
                     </Text>
                   </View>
                 )}

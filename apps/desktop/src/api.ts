@@ -309,8 +309,18 @@ export function bulkAssignCategory(
   return invoke("bulk_assign_category", { transactionIds, categoryId });
 }
 
-export function listBudgets(periodStartMs: number, periodEndMs: number): Promise<BudgetView[]> {
-  return invoke("list_budgets", { periodStartMs, periodEndMs });
+export function listBudgets(
+  periodStartMs: number,
+  periodEndMs: number,
+  previousStartMs?: number,
+  previousEndMs?: number,
+): Promise<BudgetView[]> {
+  return invoke("list_budgets", {
+    periodStartMs,
+    periodEndMs,
+    previousStartMs: previousStartMs ?? null,
+    previousEndMs: previousEndMs ?? null,
+  });
 }
 
 export function createBudget(input: CreateBudgetInput): Promise<string> {
@@ -355,4 +365,15 @@ export function rotatePairingSecret(): Promise<string> {
 
 export function listSyncPeers(): Promise<PeerActivityView[]> {
   return invoke("list_sync_peers");
+}
+
+export interface MediaBlob {
+  sha256: string;
+  mimeType: string;
+  byteSize: number;
+  base64: string;
+}
+
+export function getMediaBlob(sha256: string): Promise<MediaBlob> {
+  return invoke("get_media_blob", { sha256 });
 }
