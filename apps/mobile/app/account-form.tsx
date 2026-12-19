@@ -16,6 +16,7 @@ import { plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
 import { createAccount } from "../src/domain/writes";
 import type { NewAccountInput } from "../src/domain/types";
+import { useTheme } from "../src/theme/theme";
 
 const INSTITUTION_KINDS = ["bank", "ewallet", "cash", "credit", "investment", "other"] as const;
 const ACCOUNT_TYPES = ["checking", "savings", "ewallet", "cash", "credit_card", "loan"] as const;
@@ -51,6 +52,7 @@ function Pill({
 
 export default function AccountFormScreen() {
   const router = useRouter();
+  const { palette } = useTheme();
   const [institutionName, setInstitutionName] = useState("");
   const [institutionKind, setInstitutionKind] =
     useState<NewAccountInput["institutionKind"]>("bank");
@@ -131,7 +133,7 @@ export default function AccountFormScreen() {
                 value={institutionName}
                 onChangeText={setInstitutionName}
                 placeholder="BPI, GCash, Cash wallet…"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 maxLength={120}
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Institution name"
@@ -154,7 +156,7 @@ export default function AccountFormScreen() {
                 value={accountName}
                 onChangeText={setAccountName}
                 placeholder="Everyday checking"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 maxLength={120}
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Account name"
@@ -177,7 +179,7 @@ export default function AccountFormScreen() {
                 value={currencyCode}
                 onChangeText={(value) => setCurrencyCode(value.toUpperCase().slice(0, 3))}
                 placeholder="PHP"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 maxLength={3}
@@ -196,7 +198,7 @@ export default function AccountFormScreen() {
                 value={openingBalanceText}
                 onChangeText={setOpeningBalanceText}
                 placeholder="0.00"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 keyboardType="decimal-pad"
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-lg font-semibold text-ink"
                 style={{ fontVariant: ["tabular-nums"] }}
@@ -225,14 +227,14 @@ export default function AccountFormScreen() {
                 }`}
               >
                 <View
-                  className={`h-5 w-5 rounded-full bg-white ${includeInNetWorth ? "self-end" : "self-start"}`}
+                  className={`h-5 w-5 rounded-full bg-accent-foreground ${includeInNetWorth ? "self-end" : "self-start"}`}
                 />
               </View>
             </Pressable>
 
             {error ? (
               <View className="flex-row items-start gap-2 rounded-xl bg-negative-soft px-3 py-3">
-                <CircleAlert size={17} color="#B23A2B" />
+                <CircleAlert size={17} color={palette.negative} />
                 <Text selectable className="flex-1 text-sm text-negative">
                   {error}
                 </Text>
@@ -254,7 +256,7 @@ export default function AccountFormScreen() {
                 onPress={() => void handleSave()}
                 className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3 active:opacity-85 disabled:opacity-50"
               >
-                {saving ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+                {saving ? <ActivityIndicator size="small" color={palette.onAccent} /> : null}
                 <Text className="text-sm font-semibold text-accent-foreground">
                   {saving ? "Saving…" : "Save account"}
                 </Text>

@@ -188,7 +188,7 @@ export function AccountEditor({
             type="checkbox"
             checked={includeInNetWorth}
             onChange={(event) => setIncludeInNetWorth(event.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-[#0E6B4E]"
+            className="mt-0.5 h-4 w-4 accent-accent"
           />
           <span>
             <span className="block text-sm font-semibold text-ink">Include in net worth</span>

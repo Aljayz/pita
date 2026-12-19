@@ -2,6 +2,7 @@ import { usePathname, useRouter, type Href } from "expo-router";
 import { LayoutDashboard, ReceiptText, RefreshCw } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useTheme } from "../theme/theme";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard, matches: (path: string) => path === "/" },
@@ -23,6 +24,7 @@ export function BottomNav() {
   const pathname = usePathname();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { palette } = useTheme();
 
   return (
     <View
@@ -43,7 +45,11 @@ export function BottomNav() {
             }}
             className="flex-1 items-center gap-1 rounded-lg py-2 active:opacity-70"
           >
-            <Icon size={21} strokeWidth={active ? 2.3 : 1.8} color={active ? "#0E6B4E" : "#5B6B63"} />
+            <Icon
+              size={21}
+              strokeWidth={active ? 2.3 : 1.8}
+              color={active ? palette.accent : palette.muted}
+            />
             <Text className={`text-xs font-medium ${active ? "text-accent" : "text-muted"}`}>
               {item.label}
             </Text>

@@ -1,5 +1,10 @@
 import { createMMKV } from "react-native-mmkv";
 import type { SyncMode } from "@pita/sync-core";
+import {
+  DEFAULT_THEME_PREFERENCE,
+  isThemePreference,
+  type ThemePreference,
+} from "@pita/ui-tokens";
 
 /**
  * Non-secret preferences (sync mode toggles, UI settings). Never store keys,
@@ -44,4 +49,15 @@ export function getDesktopSyncUrl(): string {
 
 export function setDesktopSyncUrl(url: string): void {
   prefs.set(DESKTOP_SYNC_URL_KEY, url.trim().replace(/\/+$/, ""));
+}
+
+const THEME_PREFERENCE_KEY = "ui.theme";
+
+export function getThemePreference(): ThemePreference {
+  const stored = prefs.getString(THEME_PREFERENCE_KEY);
+  return isThemePreference(stored) ? stored : DEFAULT_THEME_PREFERENCE;
+}
+
+export function setThemePreference(preference: ThemePreference): void {
+  prefs.set(THEME_PREFERENCE_KEY, preference);
 }

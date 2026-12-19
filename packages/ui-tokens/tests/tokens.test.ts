@@ -6,9 +6,13 @@ import {
   darkColors,
   designTokens,
   fontSize,
+  isThemePreference,
   logoFallbackFor,
   logoInitials,
   logoPaletteIndex,
+  paletteFor,
+  resolveTheme,
+  themeCssVariables,
 } from "../src";
 
 describe("design tokens", () => {
@@ -28,6 +32,28 @@ describe("design tokens", () => {
     expect(amountColorName(125050)).toBe("positive");
     expect(amountColorName(-500)).toBe("negative");
     expect(amountColorName(0)).toBe("ink");
+  });
+
+  it("resolves theme preference against the system scheme", () => {
+    expect(resolveTheme("system", "dark")).toBe("dark");
+    expect(resolveTheme("system", "light")).toBe("light");
+    expect(resolveTheme("system", null)).toBe("light");
+    expect(resolveTheme("light", "dark")).toBe("light");
+    expect(resolveTheme("dark", "light")).toBe("dark");
+    expect(isThemePreference("system")).toBe(true);
+    expect(isThemePreference("sepia")).toBe(false);
+  });
+
+  it("builds matching CSS variables for both palettes", () => {
+    const lightVars = themeCssVariables("light");
+    const darkVars = themeCssVariables("dark");
+    expect(Object.keys(lightVars).sort()).toEqual(Object.keys(darkVars).sort());
+    expect(lightVars["--color-canvas"]).toBe("244 246 243");
+    expect(darkVars["--color-canvas"]).toBe("14 21 18");
+    expect(darkVars["--color-accent"]).toBe("61 163 125");
+    expect(darkVars["--color-on-accent"]).toBe("8 19 15");
+    expect(paletteFor("dark")).toBe(darkColors);
+    expect(paletteFor("light")).toBe(colors);
   });
 });
 
