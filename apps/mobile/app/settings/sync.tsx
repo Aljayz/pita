@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useFocusEffect } from "expo-router";
 import {
   Camera,
@@ -156,6 +156,7 @@ export default function SyncSettingsScreen() {
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const liveSync = useSyncExternalStore(subscribeLiveSync, getLiveSyncSnapshot);
 
   const pulse = useSharedValue(1);
   useEffect(() => {
@@ -217,17 +218,31 @@ export default function SyncSettingsScreen() {
   );
 
   useEffect(() => {
-    return subscribeLiveSync(() => {
-      if (getLiveSyncSnapshot().status === "success") {
-        refreshLocalState();
-      }
-    });
-  }, [refreshLocalState]);
+    const result = liveSync.lastResult;
+    if (!result) return;
+    const activity =
+      result.desktop.pullReceived +
+      result.desktop.pushedChanges +
+      (result.cloud ? result.cloud.pullReceived + result.cloud.pushedChanges : 0);
+    if (activity > 0) refreshLocalState();
+  }, [liveSync.lastResult, liveSync.lastSyncedAt, refreshLocalState]);
+
+  useEffect(() => {
+    if (liveSync.mode === "local_only") return;
+    if (liveSync.status === "success" && liveSync.lastSyncedAt) {
+      setPeerState("online");
+      setPeerDetail(`HMAC verified · last sync ${formatSyncTime(liveSync.lastSyncedAt)}`);
+    } else if (liveSync.status === "error" && liveSync.lastError) {
+      setPeerState("offline");
+      setPeerDetail(liveSync.lastError);
+    }
+  }, [liveSync.lastError, liveSync.lastSyncedAt, liveSync.mode, liveSync.status]);
 
   const applyMode = (next: SyncMode) => {
     setMode(next);
     setSyncMode(next);
     setFeedback(null);
+    if (next !== "local_only") triggerLiveSync();
   };
 
   const normalizeDesktopUrl = (): string => {
@@ -326,9 +341,18 @@ export default function SyncSettingsScreen() {
       if (!result) {
         throw new Error("Sync did not run. Check the desktop peer settings.");
       }
+      setPeerState("online");
+      setPeerDetail(`HMAC verified · desktop ${result.desktop.baseUrl}`);
       const parts: string[] = [
         `Desktop pulled ${result.desktop.pullReceived} and pushed ${result.desktop.pushedChanges} deltas`,
       ];
+      if (result.desktop.conflictsResolved > 0) {
+        parts.push(
+          `kept newer local values in ${result.desktop.conflictsResolved} ${
+            result.desktop.conflictsResolved === 1 ? "conflict" : "conflicts"
+          }`,
+        );
+      }
       if (result.desktop.mediaUploaded > 0) {
         parts.push(
           `uploaded ${result.desktop.mediaUploaded} receipt ${
@@ -349,6 +373,13 @@ export default function SyncSettingsScreen() {
         parts.push(
           `Cloud pulled ${result.cloud.pullReceived} and pushed ${result.cloud.pushedChanges} deltas`,
         );
+        if (result.cloud.conflictsResolved > 0) {
+          parts.push(
+            `kept newer local values in ${result.cloud.conflictsResolved} ${
+              result.cloud.conflictsResolved === 1 ? "conflict" : "conflicts"
+            }`,
+          );
+        }
       }
       setFeedback(parts.join(" · "));
     } catch (syncError) {
@@ -513,6 +544,27 @@ export default function SyncSettingsScreen() {
         : peerState === "checking"
           ? "#9A6700"
           : "#5B6B63";
+  const liveSyncDotColor =
+    mode === "local_only"
+      ? "#5B6B63"
+      : liveSync.status === "success"
+        ? "#1D7A46"
+        : liveSync.status === "syncing"
+          ? "#9A6700"
+          : liveSync.status === "error"
+            ? "#B23A2B"
+            : "#5B6B63";
+  const liveSyncLabel =
+    mode === "local_only"
+      ? "Local only"
+      : liveSync.status === "syncing"
+        ? "Syncing with desktop…"
+        : liveSync.status === "success"
+          ? `Synced ${formatSyncTime(liveSync.lastSyncedAt)}`
+          : liveSync.status === "error"
+            ? "Sync needs attention"
+            : "Waiting for desktop peer";
+  const liveSyncConflicts = liveSync.lastResult?.conflictsResolved ?? 0;
 
   return (
     <View className="flex-1 bg-canvas">
@@ -531,6 +583,25 @@ export default function SyncSettingsScreen() {
             {localChanges} local {localChanges === 1 ? "delta" : "deltas"} in the sync log ·
             SQLCipher encrypted
           </Text>
+          <View className="mt-3 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+            <View className="flex-row items-center gap-1.5">
+              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: liveSyncDotColor }} />
+              <Text className="text-xs font-medium text-ink">{liveSyncLabel}</Text>
+            </View>
+            {mode !== "local_only" ? (
+              <Text className="text-xs text-muted">
+                {localChanges > 0
+                  ? `${localChanges} local ${localChanges === 1 ? "delta" : "deltas"} pending`
+                  : "No local changes pending"}
+              </Text>
+            ) : null}
+          </View>
+          {liveSyncConflicts > 0 ? (
+            <Text selectable className="mt-1.5 text-xs text-muted">
+              Conflict resolution kept the newer version {liveSyncConflicts}{" "}
+              {liveSyncConflicts === 1 ? "time" : "times"} on the last pull.
+            </Text>
+          ) : null}
         </View>
 
         <View className="gap-2">

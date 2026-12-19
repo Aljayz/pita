@@ -31,6 +31,7 @@ pub struct ApplySummary {
     pub accepted_changes: usize,
     pub applied_columns: usize,
     pub new_rows: usize,
+    pub conflicts_resolved: usize,
 }
 
 const SYNC_TABLE_COLUMNS: [(&str, &str, &[&str]); 12] = [
@@ -556,20 +557,26 @@ pub fn apply_remote_changes(
         accepted_changes: 0,
         applied_columns: 0,
         new_rows: 0,
+        conflicts_resolved: 0,
     };
 
     for change in &sorted {
         let existing_max =
             get_max_field_hlc(&tx, &change.table_name, &change.row_id, &change.column_name)?;
-        if insert_change_if_absent(&tx, change)? {
+        let inserted = insert_change_if_absent(&tx, change)?;
+        if inserted {
             summary.accepted_changes += 1;
         }
 
-        let strictly_newer = match existing_max {
+        let strictly_newer = match &existing_max {
             None => true,
             Some(current) => change.hlc.as_str() > current.as_str(),
         };
         if !strictly_newer {
+            // A distinct older delta lost LWW to the version already stored.
+            if inserted && existing_max.is_some() {
+                summary.conflicts_resolved += 1;
+            }
             continue;
         }
 
@@ -845,6 +852,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(older.accepted_changes, 1);
+        assert_eq!(older.conflicts_resolved, 1);
         let (title, updated): (String, String) = conn
             .query_row(
                 "SELECT title, updated_hlc FROM transactions WHERE id = ?1",
@@ -857,6 +865,7 @@ mod tests {
 
         let duplicate = apply_remote_changes(&conn, &batch).unwrap();
         assert_eq!(duplicate.accepted_changes, 0);
+        assert_eq!(duplicate.conflicts_resolved, 0);
     }
 
     #[test]

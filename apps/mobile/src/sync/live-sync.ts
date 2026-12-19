@@ -22,6 +22,7 @@ export interface DesktopSyncSummary {
   pullReceived: number;
   pullInsertedChanges: number;
   pullNewRows: number;
+  conflictsResolved: number;
   pushedChanges: number;
   mediaUploaded: number;
   mediaAlreadyPresent: number;
@@ -32,6 +33,7 @@ export interface DesktopSyncSummary {
 export interface CloudSyncSummary {
   peerKey: string;
   pullReceived: number;
+  conflictsResolved: number;
   pushedChanges: number;
   mediaUploaded: number;
   mediaAlreadyPresent: number;
@@ -43,12 +45,14 @@ export interface LiveSyncResult {
   cloud: CloudSyncSummary | null;
   elapsedMs: number;
   mediaUploaded: number;
+  conflictsResolved: number;
 }
 
 export type LiveSyncStatus = "idle" | "syncing" | "success" | "error";
 
 export interface LiveSyncSnapshot {
   status: LiveSyncStatus;
+  mode: SyncMode;
   startedAt: number | null;
   lastSyncedAt: number | null;
   lastResult: LiveSyncResult | null;
@@ -57,6 +61,7 @@ export interface LiveSyncSnapshot {
 
 let snapshot: LiveSyncSnapshot = {
   status: "idle",
+  mode: "local_only",
   startedAt: null,
   lastSyncedAt: null,
   lastResult: null,
@@ -95,10 +100,16 @@ async function executeLiveSync(
 ): Promise<LiveSyncResult | null> {
   const mode = options.mode ?? getSyncMode();
   if (mode === "local_only") {
+    if (snapshot.mode !== mode || snapshot.status !== "idle") {
+      updateSnapshot({ mode, status: "idle", startedAt: null, lastError: null });
+    }
     if (options.manual) {
       throw new Error("Sync mode is Local only. Choose Desktop P2P or P2P + Cloud to sync.");
     }
     return null;
+  }
+  if (snapshot.mode !== mode) {
+    updateSnapshot({ mode });
   }
 
   const desktopUrl = (options.desktopUrl ?? getDesktopSyncUrl()).trim().replace(/\/+$/, "");
@@ -135,6 +146,7 @@ async function executeLiveSync(
       pullReceived: pull.received,
       pullInsertedChanges: pull.insertedChanges,
       pullNewRows: pull.newRows,
+      conflictsResolved: pull.skippedOlder,
       pushedChanges: push.pushedChanges,
       mediaUploaded: media.uploaded,
       mediaAlreadyPresent: media.alreadyPresent,
@@ -167,6 +179,7 @@ async function executeLiveSync(
         cloud = {
           peerKey: relay.peerKey,
           pullReceived: cloudPull.received,
+          conflictsResolved: cloudPull.skippedOlder,
           pushedChanges: cloudPush.pushedChanges,
           mediaUploaded: cloudMedia.uploaded,
           mediaAlreadyPresent: cloudMedia.alreadyPresent,
@@ -180,6 +193,7 @@ async function executeLiveSync(
       cloud,
       elapsedMs: Date.now() - startedAt,
       mediaUploaded: desktop.mediaUploaded + (cloud?.mediaUploaded ?? 0),
+      conflictsResolved: desktop.conflictsResolved + (cloud?.conflictsResolved ?? 0),
     };
     updateSnapshot({
       status: "success",

@@ -519,7 +519,7 @@ async fn push(
     let server_max_hlc = db::max_hlc(conn)
         .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error))?;
     drop(guard);
-    if summary.accepted_changes > 0 {
+    if summary.accepted_changes > 0 || summary.conflicts_resolved > 0 {
         if let Some(handle) = state.app_handle.get() {
             let _ = handle.emit(
                 "pita-sync-applied",
@@ -527,6 +527,7 @@ async fn push(
                     "acceptedChanges": summary.accepted_changes,
                     "appliedColumns": summary.applied_columns,
                     "newRows": summary.new_rows,
+                    "conflictsResolved": summary.conflicts_resolved,
                 }),
             );
         }

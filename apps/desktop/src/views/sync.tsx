@@ -31,7 +31,17 @@ import {
   type SyncEndpoint,
   type SyncStatus,
 } from "../api";
-import { Button, EmptyState, ErrorBanner, Field, Input, Pill, Select } from "../components/primitives";
+import type { SyncActivity } from "../App";
+import {
+  Button,
+  cx,
+  EmptyState,
+  ErrorBanner,
+  Field,
+  Input,
+  Pill,
+  Select,
+} from "../components/primitives";
 import { formatTime } from "../format";
 
 async function copyText(text: string): Promise<boolean> {
@@ -88,8 +98,12 @@ function isWildcardHost(host: string): boolean {
 
 export function SyncView({
   notify,
+  lastActivity,
+  syncRevision = 0,
 }: {
   notify: (kind: "ok" | "error", message: string) => void;
+  lastActivity?: SyncActivity | null;
+  syncRevision?: number;
 }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [peers, setPeers] = useState<PeerActivityView[]>([]);
@@ -133,7 +147,7 @@ export function SyncView({
       void refresh(false);
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, syncRevision]);
 
   const listener = status?.listener ?? null;
   const running = Boolean(listener?.running);
@@ -354,6 +368,43 @@ export function SyncView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-8">
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-muted">
+          <span className="inline-flex items-center gap-2 text-ink">
+            <span
+              className={cx(
+                "h-2 w-2 rounded-full",
+                !running
+                  ? "bg-muted/40"
+                  : listener?.status === "starting"
+                    ? "animate-pulse bg-warning"
+                    : "bg-positive",
+              )}
+            />
+            {running
+              ? peers.length > 0
+                ? `${peers.length} authenticated ${peers.length === 1 ? "peer" : "peers"} discovered`
+                : "Peer discovery active · waiting for a paired phone"
+              : "Peer discovery idle"}
+          </span>
+          {lastActivity ? (
+            <span>
+              Last push {formatTime(lastActivity.receivedAt)} · {lastActivity.acceptedChanges}{" "}
+              {lastActivity.acceptedChanges === 1 ? "change" : "changes"}
+              {lastActivity.conflictsResolved > 0
+                ? ` · ${lastActivity.conflictsResolved} ${lastActivity.conflictsResolved === 1 ? "conflict" : "conflicts"} resolved by LWW`
+                : ""}
+            </span>
+          ) : (
+            <span>No inbound phone pushes yet</span>
+          )}
+          {running ? (
+            <span className="ml-auto inline-flex items-center gap-1.5">
+              <LoaderCircle size={11} className="animate-spin" />
+              Polling peers every 2s
+            </span>
+          ) : null}
+        </div>
+
         {error ? <ErrorBanner message={error} onDismiss={() => setError(null)} /> : null}
 
         <div className="mt-0 grid grid-cols-12 gap-4">

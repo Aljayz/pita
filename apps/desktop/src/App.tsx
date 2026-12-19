@@ -19,6 +19,15 @@ import { OverviewView } from "./views/overview";
 import { SyncView } from "./views/sync";
 import { TransactionsView } from "./views/transactions";
 import { cx } from "./components/primitives";
+import { formatTime } from "./format";
+
+export interface SyncActivity {
+  acceptedChanges: number;
+  appliedColumns: number;
+  newRows: number;
+  conflictsResolved: number;
+  receivedAt: number;
+}
 
 export type ViewKey = "overview" | "accounts" | "budgets" | "transactions" | "sync";
 
@@ -38,6 +47,7 @@ export default function App() {
   const [categories, setCategories] = useState<CategoryView[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [syncRevision, setSyncRevision] = useState(0);
+  const [syncActivity, setSyncActivity] = useState<SyncActivity | null>(null);
 
   const notify = useCallback((kind: "ok" | "error", text: string) => {
     setToast({ id: Date.now(), kind, text });
@@ -74,17 +84,39 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ acceptedChanges?: number }>("pita-sync-applied", (event) => {
+    void listen<{
+      acceptedChanges?: number;
+      appliedColumns?: number;
+      newRows?: number;
+      conflictsResolved?: number;
+    }>("pita-sync-applied", (event) => {
       if (disposed) return;
       const accepted = Number(event.payload?.acceptedChanges ?? 0);
+      const conflicts = Number(event.payload?.conflictsResolved ?? 0);
+      setSyncActivity({
+        acceptedChanges: accepted,
+        appliedColumns: Number(event.payload?.appliedColumns ?? 0),
+        newRows: Number(event.payload?.newRows ?? 0),
+        conflictsResolved: conflicts,
+        receivedAt: Date.now(),
+      });
       setSyncRevision((value) => value + 1);
       void loadCatalog();
-      notify(
-        "ok",
-        accepted > 0
-          ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} from a paired phone.`
-          : "Paired peer synced changes.",
-      );
+      if (conflicts > 0) {
+        notify(
+          "ok",
+          accepted > 0
+            ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} · kept the newer version for ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}.`
+            : `Resolved ${conflicts} sync ${conflicts === 1 ? "conflict" : "conflicts"} by keeping the newer version.`,
+        );
+      } else {
+        notify(
+          "ok",
+          accepted > 0
+            ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} from a paired phone.`
+            : "Paired peer synced changes.",
+        );
+      }
     })
       .then((stop) => {
         if (disposed) stop();
@@ -169,7 +201,14 @@ export default function App() {
               <span className="h-1.5 w-1.5 rounded-full bg-positive" />
               Local database open
             </span>
-            <span className="hidden font-mono text-[10px] sm:inline">offline-first</span>
+            {syncActivity ? (
+              <span className="hidden items-center gap-1.5 sm:inline-flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                Last peer sync {formatTime(syncActivity.receivedAt)}
+              </span>
+            ) : (
+              <span className="hidden font-mono text-[10px] sm:inline">offline-first</span>
+            )}
           </div>
         </header>
 
@@ -205,7 +244,13 @@ export default function App() {
               syncRevision={syncRevision}
             />
           ) : null}
-          {view === "sync" ? <SyncView notify={notify} /> : null}
+          {view === "sync" ? (
+            <SyncView
+              notify={notify}
+              lastActivity={syncActivity}
+              syncRevision={syncRevision}
+            />
+          ) : null}
         </main>
       </div>
 
