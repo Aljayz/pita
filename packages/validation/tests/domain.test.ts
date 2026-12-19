@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountSchema,
   billOccurrenceSchema,
+  budgetSchema,
   budgetWithAllocationsSchema,
   institutionSchema,
   itemizationDifferenceMinor,
@@ -234,6 +235,21 @@ describe("itemizedReceiptSchema", () => {
 });
 
 describe("budgets, bills and occurrences", () => {
+  it("accepts quarterly and annual budget periods and rejects unknown ones", () => {
+    const base = {
+      id: ID_A,
+      name: "Long-term plan",
+      startDay: 1,
+      currencyCode: "PHP",
+      rolloverEnabled: 1,
+      updatedHlc: HLC,
+    };
+    expect(budgetSchema.safeParse({ ...base, periodType: "monthly" }).success).toBe(true);
+    expect(budgetSchema.safeParse({ ...base, periodType: "quarterly" }).success).toBe(true);
+    expect(budgetSchema.safeParse({ ...base, periodType: "annual" }).success).toBe(true);
+    expect(budgetSchema.safeParse({ ...base, periodType: "yearly" }).success).toBe(false);
+  });
+
   it("rejects allocations above the total limit", () => {
     const result = budgetWithAllocationsSchema.safeParse({
       budget: {

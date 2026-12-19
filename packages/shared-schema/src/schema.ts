@@ -204,7 +204,7 @@ export const budgets = sqliteTable("budgets", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   periodType: text("period_type", {
-    enum: ["monthly", "biweekly", "weekly", "custom"],
+    enum: ["monthly", "biweekly", "weekly", "quarterly", "annual", "custom"],
   }).notNull(),
   startDay: integer("start_day").notNull().default(1),
   currencyCode: text("currency_code").notNull(),

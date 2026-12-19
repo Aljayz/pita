@@ -238,9 +238,19 @@ pub fn list_budgets(
     state: State<'_, Arc<AppState>>,
     period_start_ms: i64,
     period_end_ms: i64,
+    previous_start_ms: Option<i64>,
+    previous_end_ms: Option<i64>,
 ) -> Result<Vec<workbench::BudgetView>, String> {
+    let span = period_end_ms
+        .checked_sub(period_start_ms)
+        .ok_or_else(|| "Budget period range is invalid.".to_string())?;
+    if span <= 0 {
+        return Err("Budget period end must be after start.".to_string());
+    }
+    let previous_start = previous_start_ms.unwrap_or(period_start_ms - span);
+    let previous_end = previous_end_ms.unwrap_or(period_start_ms);
     with_conn(state.inner(), |conn, _device| {
-        workbench::list_budgets(conn, period_start_ms, period_end_ms)
+        workbench::list_budgets(conn, period_start_ms, period_end_ms, previous_start, previous_end)
     })
 }
 

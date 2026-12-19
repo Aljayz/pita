@@ -5,11 +5,13 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 pub const MIGRATION_V1_SQL: &str =
     include_str!("../../../../packages/shared-schema/migrations/0000_initial.sql");
 pub const MIGRATION_V2_SQL: &str =
     include_str!("../../../../packages/shared-schema/migrations/0001_transaction_tags.sql");
+pub const MIGRATION_V3_SQL: &str =
+    include_str!("../../../../packages/shared-schema/migrations/0002_budget_periods.sql");
 pub const SQLCIPHER_UNAVAILABLE_MESSAGE: &str =
     "SQLCipher unavailable: refusing to store unencrypted financial data.";
 
@@ -346,6 +348,37 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         tx.pragma_update(None, "user_version", 2)
             .map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
+        version = 2;
+    }
+    if version < 3 {
+        // Rebuilding budgets while budget_allocations references it requires
+        // foreign-key enforcement to be off until the replacement is renamed.
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")
+            .map_err(|error| error.to_string())?;
+        let result = (|| -> Result<(), String> {
+            let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
+            tx.execute_batch(MIGRATION_V3_SQL)
+                .map_err(|error| error.to_string())?;
+            tx.pragma_update(None, "user_version", 3)
+                .map_err(|error| error.to_string())?;
+            tx.commit().map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        let reenabled = conn
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|error| error.to_string());
+        result?;
+        reenabled?;
+        let violations: i64 = conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .map_err(|error| error.to_string())?;
+        if violations > 0 {
+            return Err(format!(
+                "Migration 3 left {violations} foreign-key violations."
+            ));
+        }
     }
     Ok(())
 }
@@ -697,6 +730,7 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragmas");
         conn.execute_batch(MIGRATION_V1_SQL).expect("schema");
         conn.execute_batch(MIGRATION_V2_SQL).expect("schema v2");
+        conn.execute_batch(MIGRATION_V3_SQL).expect("schema v3");
         conn
     }
 

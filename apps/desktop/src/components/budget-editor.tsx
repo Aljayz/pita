@@ -36,6 +36,7 @@ export function BudgetEditor({
     [categories],
   );
   const [name, setName] = useState("");
+  const [periodType, setPeriodType] = useState<"monthly" | "quarterly" | "annual">("monthly");
   const [currencyCode, setCurrencyCode] = useState("PHP");
   const [startDay, setStartDay] = useState("1");
   const [rollover, setRollover] = useState(true);
@@ -47,6 +48,7 @@ export function BudgetEditor({
   useEffect(() => {
     if (!open) return;
     setName("");
+    setPeriodType("monthly");
     setCurrencyCode("PHP");
     setStartDay("1");
     setRollover(true);
@@ -100,7 +102,7 @@ export function BudgetEditor({
       setError("Currency must be a 3-letter ISO-4217 code, e.g. PHP or USD.");
       return;
     }
-    const parsedStartDay = Number(startDay);
+    const parsedStartDay = periodType === "monthly" ? Number(startDay) : 1;
     if (!Number.isInteger(parsedStartDay) || parsedStartDay < 1 || parsedStartDay > 31) {
       setError("Start day must be a whole number from 1 to 31.");
       return;
@@ -161,7 +163,7 @@ export function BudgetEditor({
     try {
       await createBudget({
         name: name.trim(),
-        periodType: "monthly",
+        periodType,
         startDay: parsedStartDay,
         currencyCode: currency,
         rolloverEnabled: rollover,
@@ -180,7 +182,7 @@ export function BudgetEditor({
     <Modal
       open={open}
       title="New budget"
-      subtitle="Monthly envelope allocations with optional rollover target balances."
+      subtitle="Monthly, quarterly, or annual envelope allocations with optional rollover target balances."
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -203,15 +205,28 @@ export function BudgetEditor({
           void handleSave();
         }}
       >
-        <div className="grid grid-cols-[minmax(0,1.5fr)_100px_110px_140px] gap-4">
+        <div className="grid grid-cols-[minmax(0,1.5fr)_140px_90px_110px_140px] gap-4">
           <Field label="Budget name">
             <Input
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Household month"
+              placeholder="Household budget"
               maxLength={120}
               autoFocus
             />
+          </Field>
+          <Field label="Period">
+            <Select
+              value={periodType}
+              onChange={(event) =>
+                setPeriodType(event.target.value as "monthly" | "quarterly" | "annual")
+              }
+              aria-label="Budget period"
+            >
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annual">Annual</option>
+            </Select>
           </Field>
           <Field label="Currency">
             <Input
@@ -225,9 +240,10 @@ export function BudgetEditor({
           </Field>
           <Field label="Start day">
             <Input
-              value={startDay}
+              value={periodType === "monthly" ? startDay : "1"}
               onChange={(event) => setStartDay(event.target.value)}
               inputMode="numeric"
+              disabled={periodType !== "monthly"}
               className="amount-input"
             />
           </Field>
@@ -262,7 +278,7 @@ export function BudgetEditor({
             <div>
               <div className="text-sm font-semibold text-ink">Category envelopes</div>
               <div className="text-[11px] text-muted">
-                Each envelope is a monthly allocation for one expense category.
+                Each envelope is a {periodType} allocation for one expense category.
               </div>
             </div>
             <Button size="sm" variant="secondary" onClick={addEnvelope}>
@@ -299,7 +315,13 @@ export function BudgetEditor({
                     ))}
                   </Select>
                 </Field>
-                <Field label={index === 0 ? `Monthly limit (${currency || "—"})` : ""}>
+                <Field
+                  label={
+                    index === 0
+                      ? `${periodType === "quarterly" ? "Quarterly" : periodType === "annual" ? "Annual" : "Monthly"} limit (${currency || "—"})`
+                      : ""
+                  }
+                >
                   <Input
                     value={envelope.limitText}
                     onChange={(event) =>
@@ -308,7 +330,7 @@ export function BudgetEditor({
                     placeholder="0.00"
                     inputMode="decimal"
                     className="amount-input"
-                    aria-label={`Envelope ${index + 1} monthly limit`}
+                    aria-label={`Envelope ${index + 1} ${periodType} limit`}
                   />
                 </Field>
                 <Field label={index === 0 ? "Alert %" : ""}>

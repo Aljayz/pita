@@ -1447,9 +1447,14 @@ pub fn list_budgets(
     conn: &Connection,
     period_start_ms: i64,
     period_end_ms: i64,
+    previous_start_ms: i64,
+    previous_end_ms: i64,
 ) -> Result<Vec<BudgetView>, String> {
     if period_end_ms <= period_start_ms {
         return Err("Budget period end must be after start.".to_string());
+    }
+    if previous_end_ms <= previous_start_ms {
+        return Err("Previous budget period end must be after start.".to_string());
     }
     let mut budget_stmt = conn
         .prepare(
@@ -1492,10 +1497,6 @@ pub fn list_budgets(
              GROUP BY currency_code ORDER BY currency_code ASC",
         )
         .map_err(|error| format!("failed to prepare allocation spend query: {error}"))?;
-    let period_span = period_end_ms - period_start_ms;
-    let previous_start_ms = period_start_ms - period_span;
-    let previous_end_ms = period_start_ms;
-
     let mut budgets = Vec::with_capacity(budgets_raw.len());
     for mut budget in budgets_raw {
         let allocation_rows = allocation_stmt
@@ -1593,7 +1594,14 @@ pub struct CreateBudgetInput {
     pub allocations: Vec<BudgetAllocationInput>,
 }
 
-const BUDGET_PERIOD_TYPES: [&str; 4] = ["monthly", "biweekly", "weekly", "custom"];
+const BUDGET_PERIOD_TYPES: [&str; 6] = [
+    "monthly",
+    "biweekly",
+    "weekly",
+    "quarterly",
+    "annual",
+    "custom",
+];
 
 pub fn create_budget(
     conn: &Connection,
@@ -1610,7 +1618,7 @@ pub fn create_budget(
     let max_start_day = match period_type {
         "weekly" => 7,
         "biweekly" => 14,
-        "monthly" => 31,
+        "monthly" | "quarterly" | "annual" => 31,
         _ => 366,
     };
     if !(1..=max_start_day).contains(&start_day) {
@@ -2055,6 +2063,7 @@ mod tests {
         conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragmas");
         conn.execute_batch(db::MIGRATION_V1_SQL).expect("schema v1");
         conn.execute_batch(db::MIGRATION_V2_SQL).expect("schema v2");
+        conn.execute_batch(db::MIGRATION_V3_SQL).expect("schema v3");
         conn
     }
 
@@ -2069,6 +2078,93 @@ mod tests {
         row.insert("sort_order".to_string(), int_value(0));
         insert_local_row(conn, device, "categories", &row).expect("insert category");
         id
+    }
+
+    #[test]
+    fn creates_quarterly_and_annual_budgets_and_migration_keeps_allocations() {
+        let conn = setup_conn();
+        let device = "desktop-test";
+        let category_id = insert_category(&conn, device, "Groceries", "expense");
+
+        for period_type in ["quarterly", "annual"] {
+            let budget_id = create_budget(
+                &conn,
+                device,
+                CreateBudgetInput {
+                    name: format!("{period_type} plan"),
+                    period_type: period_type.to_string(),
+                    start_day: Some(1),
+                    currency_code: "PHP".to_string(),
+                    rollover_enabled: Some(true),
+                    total_limit_minor: Some(500_000),
+                    allocations: vec![BudgetAllocationInput {
+                        category_id: category_id.clone(),
+                        limit_minor: 250_000,
+                        alert_threshold_pct: Some(80),
+                    }],
+                },
+            )
+            .expect("create multi-period budget");
+            let stored_period: String = conn
+                .query_row(
+                    "SELECT period_type FROM budgets WHERE id = ?1",
+                    params![budget_id],
+                    |row| row.get(0),
+                )
+                .expect("budget row");
+            assert_eq!(stored_period, period_type);
+            let allocation_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM budget_allocations WHERE budget_id = ?1",
+                    params![budget_id],
+                    |row| row.get(0),
+                )
+                .expect("allocations");
+            assert_eq!(allocation_count, 1);
+        }
+
+        let migration_conn = Connection::open_in_memory().expect("open migration db");
+        migration_conn
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("fk");
+        migration_conn
+            .execute_batch(db::MIGRATION_V1_SQL)
+            .expect("v1");
+        migration_conn
+            .execute_batch(db::MIGRATION_V2_SQL)
+            .expect("v2");
+        migration_conn
+            .execute_batch(
+                "INSERT INTO budgets (id, name, period_type, currency_code, updated_hlc) VALUES ('bud-legacy', 'Legacy', 'monthly', 'PHP', 'h');\
+                 INSERT INTO categories (id, name, direction, icon_name, color_hex, updated_hlc) VALUES ('cat-legacy', 'Food', 'expense', 'tag', '#000000', 'h');\
+                 INSERT INTO budget_allocations (id, budget_id, category_id, limit_minor, updated_hlc) VALUES ('alloc-legacy', 'bud-legacy', 'cat-legacy', 500, 'h');",
+            )
+            .expect("legacy data");
+        migration_conn
+            .execute_batch("PRAGMA foreign_keys = OFF;")
+            .expect("fk off");
+        let migration_tx = migration_conn
+            .unchecked_transaction()
+            .expect("migration tx");
+        migration_tx
+            .execute_batch(db::MIGRATION_V3_SQL)
+            .expect("migration v3");
+        migration_tx.commit().expect("commit migration v3");
+        migration_conn
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("fk on");
+        let fk_issues: i64 = migration_conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+            .expect("fk check");
+        assert_eq!(fk_issues, 0);
+        let kept: i64 = migration_conn
+            .query_row(
+                "SELECT COUNT(*) FROM budget_allocations WHERE budget_id = 'bud-legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("kept allocation");
+        assert_eq!(kept, 1);
     }
 
     #[test]

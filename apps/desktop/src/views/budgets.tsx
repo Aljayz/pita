@@ -10,7 +10,12 @@ import {
 } from "../api";
 import { BudgetEditor } from "../components/budget-editor";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
-import { convertCurrencyAmountsTo, formatMinor, monthWindow } from "../format";
+import {
+  budgetPeriodTitle,
+  budgetPeriodWindow,
+  convertCurrencyAmountsTo,
+  formatMinor,
+} from "../format";
 
 const STATUS_TONE = {
   healthy: "positive",
@@ -33,11 +38,11 @@ const BAR_COLOR = {
 function EnvelopeRow({
   allocation,
   budget,
-  monthLabel,
+  periodLabel,
 }: {
   allocation: BudgetAllocationView;
   budget: BudgetView;
-  monthLabel: string;
+  periodLabel: string;
 }) {
   const convertedSpent = convertCurrencyAmountsTo(
     allocation.spentByCurrency,
@@ -135,7 +140,7 @@ function EnvelopeRow({
         ) : null}
       </div>
       <div className="sr-only">
-        {monthLabel} spending for {allocation.categoryName}
+        {periodLabel} spending for {allocation.categoryName}
       </div>
     </li>
   );
@@ -150,7 +155,14 @@ export function BudgetsView({
   notify: (kind: "ok" | "error", message: string) => void;
   syncRevision?: number;
 }) {
-  const month = useMemo(() => monthWindow(), []);
+  const windows = useMemo(
+    () => ({
+      monthly: budgetPeriodWindow("monthly"),
+      quarterly: budgetPeriodWindow("quarterly"),
+      annual: budgetPeriodWindow("annual"),
+    }),
+    [],
+  );
   const [budgets, setBudgets] = useState<BudgetView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -160,13 +172,42 @@ export function BudgetsView({
   const load = useCallback(async () => {
     setError(null);
     try {
-      setBudgets(await listBudgets(month.startMs, month.endMs));
+      const [monthlyRows, quarterlyRows, annualRows] = await Promise.all([
+        listBudgets(
+          windows.monthly.startMs,
+          windows.monthly.endMs,
+          windows.monthly.previousStartMs,
+          windows.monthly.previousEndMs,
+        ),
+        listBudgets(
+          windows.quarterly.startMs,
+          windows.quarterly.endMs,
+          windows.quarterly.previousStartMs,
+          windows.quarterly.previousEndMs,
+        ),
+        listBudgets(
+          windows.annual.startMs,
+          windows.annual.endMs,
+          windows.annual.previousStartMs,
+          windows.annual.previousEndMs,
+        ),
+      ]);
+      const byPeriod = new Map<string, Map<string, BudgetView>>([
+        ["monthly", new Map(monthlyRows.map((budget) => [budget.id, budget]))],
+        ["quarterly", new Map(quarterlyRows.map((budget) => [budget.id, budget]))],
+        ["annual", new Map(annualRows.map((budget) => [budget.id, budget]))],
+      ]);
+      setBudgets(
+        monthlyRows.map(
+          (budget) => byPeriod.get(budget.periodType)?.get(budget.id) ?? budget,
+        ),
+      );
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : String(loadError));
     } finally {
       setLoading(false);
     }
-  }, [month.endMs, month.startMs]);
+  }, [windows]);
 
   useEffect(() => {
     void load();
@@ -239,10 +280,10 @@ export function BudgetsView({
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight text-ink">Budget Envelopes</h1>
-            <Pill tone="neutral">{month.label}</Pill>
+            <Pill tone="neutral">Monthly · Quarterly · Annual</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            Monthly category envelopes with target balances and rollover carry.
+            Monthly, quarterly, and annual category envelopes with target balances and rollover carry.
           </p>
         </div>
         <Button variant="primary" onClick={() => setEditorOpen(true)}>
@@ -299,7 +340,7 @@ export function BudgetsView({
           <EmptyState
             icon={<PiggyBank size={22} />}
             title="No budgets yet"
-            body="Create a monthly budget, assign category envelopes, and track target balances with optional rollover."
+            body="Create a monthly, quarterly, or annual budget, assign category envelopes, and track target balances with optional rollover."
             action={
               <Button variant="primary" onClick={() => setEditorOpen(true)}>
                 <Plus size={14} />
@@ -310,6 +351,8 @@ export function BudgetsView({
         ) : (
           <div className="flex flex-col gap-4">
             {budgets.map((budget) => {
+              const periodWindow = budgetPeriodWindow(budget.periodType);
+              const periodUnit = periodWindow.unitLabel;
               let budgetSpent = 0;
               let budgetAvailable = 0;
               const rows = budget.allocations.map((allocation) => {
@@ -366,13 +409,13 @@ export function BudgetsView({
                         {budget.allocations.length}{" "}
                         {budget.allocations.length === 1 ? "envelope" : "envelopes"} ·{" "}
                         {budget.currencyCode} · envelopes target{" "}
-                        {formatMinor(budgetAvailable, budget.currencyCode)} this month
+                        {formatMinor(budgetAvailable, budget.currencyCode)} this {periodUnit}
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
                       <div className="text-right">
                         <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-                          Spent this month
+                          Spent this {periodUnit}
                         </div>
                         <div className="amount-value text-lg font-semibold leading-tight text-ink">
                           {formatMinor(budgetSpent, budget.currencyCode)}
@@ -423,7 +466,7 @@ export function BudgetsView({
                         key={allocation.id}
                         allocation={allocation}
                         budget={budget}
-                        monthLabel={month.label}
+                        periodLabel={`${budgetPeriodTitle(budget.periodType)} · ${periodWindow.label}`}
                       />
                     ))}
                   </ul>

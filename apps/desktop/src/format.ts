@@ -148,12 +148,72 @@ export function todayYmd(): string {
   return dateInputFromMs(Date.now());
 }
 
-export function monthWindow(): { startMs: number; endMs: number; label: string } {
-  const now = new Date();
+export interface BudgetPeriodWindow {
+  startMs: number;
+  endMs: number;
+  previousStartMs: number;
+  previousEndMs: number;
+  label: string;
+  unitLabel: "month" | "quarter" | "year";
+}
+
+export function budgetPeriodWindow(
+  periodType: string,
+  now: Date = new Date(),
+): BudgetPeriodWindow {
+  if (periodType === "quarterly") {
+    const quarterIndex = Math.floor(now.getMonth() / 3);
+    const quarterStartMonth = quarterIndex * 3;
+    const start = new Date(now.getFullYear(), quarterStartMonth, 1, 0, 0, 0, 0);
+    const end = new Date(now.getFullYear(), quarterStartMonth + 3, 1, 0, 0, 0, 0);
+    const previousStart = new Date(now.getFullYear(), quarterStartMonth - 3, 1, 0, 0, 0, 0);
+    return {
+      startMs: start.getTime(),
+      endMs: end.getTime(),
+      previousStartMs: previousStart.getTime(),
+      previousEndMs: start.getTime(),
+      label: `Q${quarterIndex + 1} ${now.getFullYear()}`,
+      unitLabel: "quarter",
+    };
+  }
+  if (periodType === "annual") {
+    const start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+    const end = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
+    const previousStart = new Date(now.getFullYear() - 1, 0, 1, 0, 0, 0, 0);
+    return {
+      startMs: start.getTime(),
+      endMs: end.getTime(),
+      previousStartMs: previousStart.getTime(),
+      previousEndMs: start.getTime(),
+      label: String(now.getFullYear()),
+      unitLabel: "year",
+    };
+  }
   const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
   const end = new Date(now.getFullYear(), now.getMonth() + 1, 1, 0, 0, 0, 0);
+  const previousStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
   const label = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(now);
-  return { startMs: start.getTime(), endMs: end.getTime(), label };
+  return {
+    startMs: start.getTime(),
+    endMs: end.getTime(),
+    previousStartMs: previousStart.getTime(),
+    previousEndMs: start.getTime(),
+    label,
+    unitLabel: "month",
+  };
+}
+
+export function monthWindow(): BudgetPeriodWindow {
+  return budgetPeriodWindow("monthly");
+}
+
+export function budgetPeriodTitle(periodType: string): string {
+  if (periodType === "quarterly") return "Quarterly";
+  if (periodType === "annual") return "Annual";
+  if (periodType === "weekly") return "Weekly";
+  if (periodType === "biweekly") return "Biweekly";
+  if (periodType === "custom") return "Custom";
+  return "Monthly";
 }
 
 export function formatYmdLabel(ymd: string): string {

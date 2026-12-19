@@ -309,8 +309,18 @@ export function bulkAssignCategory(
   return invoke("bulk_assign_category", { transactionIds, categoryId });
 }
 
-export function listBudgets(periodStartMs: number, periodEndMs: number): Promise<BudgetView[]> {
-  return invoke("list_budgets", { periodStartMs, periodEndMs });
+export function listBudgets(
+  periodStartMs: number,
+  periodEndMs: number,
+  previousStartMs?: number,
+  previousEndMs?: number,
+): Promise<BudgetView[]> {
+  return invoke("list_budgets", {
+    periodStartMs,
+    periodEndMs,
+    previousStartMs: previousStartMs ?? null,
+    previousEndMs: previousEndMs ?? null,
+  });
 }
 
 export function createBudget(input: CreateBudgetInput): Promise<string> {
