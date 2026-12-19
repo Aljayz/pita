@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import {
+  isValidPairingSecret,
   supabaseStoredCredentialsSchema,
   type SupabaseStoredCredentials,
 } from "@pita/validation";
@@ -43,8 +44,10 @@ export async function getPairingSecret(): Promise<string | null> {
 
 export async function setPairingSecret(secret: string): Promise<void> {
   const trimmed = secret.trim();
-  if (trimmed.length < 16) {
-    throw new RangeError("Pairing secret must be at least 16 characters.");
+  if (!isValidPairingSecret(trimmed)) {
+    throw new RangeError(
+      "Pairing secret must be 16 to 256 printable ASCII characters with no spaces.",
+    );
   }
   await setItem(SECURE_KEYS.pairingSecret, trimmed);
 }

@@ -43,6 +43,8 @@ export interface DesktopP2PClient extends SyncTransport {
   hasMedia(sha256: string): Promise<boolean>;
   getMedia(sha256: string): Promise<Uint8Array | null>;
   putMedia(sha256: string, bytes: Uint8Array, contentType: string): Promise<MediaUploadResult>;
+  /** Signed non-mutating pull that proves the desktop accepted our HMAC credentials. */
+  verifyPairing(timeoutMs?: number): Promise<{ latencyMs: number }>;
 }
 
 function normalizeBaseUrl(raw: string): string {
@@ -107,6 +109,7 @@ export function createDesktopP2PClient(options: DesktopP2PClientOptions): Deskto
     try {
       response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
     } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
       throw new P2PSyncError(
         `Could not reach desktop peer: ${error instanceof Error ? error.message : String(error)}`,
       );
@@ -204,6 +207,42 @@ export function createDesktopP2PClient(options: DesktopP2PClientOptions): Deskto
         throw new P2PSyncError(`Desktop media upload failed with HTTP ${response.status}.`, response.status);
       }
       return { sha256, alreadyPresent: false };
+    },
+
+    async verifyPairing(timeoutMs = 5000): Promise<{ latencyMs: number }> {
+      const startedAt = Date.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const query = new URLSearchParams();
+        query.set("peer_id", options.localDeviceId);
+        query.set("limit", "1");
+        const response = await request(`/api/v1/sync/pull?${query.toString()}`, {
+          method: "GET",
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new P2PSyncError(`Desktop pairing check failed with HTTP ${response.status}.`, response.status);
+        }
+        const payload: unknown = await response.json();
+        if (
+          !payload ||
+          typeof payload !== "object" ||
+          !Array.isArray((payload as Record<string, unknown>).changes)
+        ) {
+          throw new P2PSyncError("Desktop pairing check returned an invalid payload.");
+        }
+        return { latencyMs: Date.now() - startedAt };
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          throw new P2PSyncError(
+            `Timed out after ${Number((timeoutMs / 1000).toFixed(1))} seconds.`,
+          );
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }

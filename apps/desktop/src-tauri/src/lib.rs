@@ -86,7 +86,7 @@ pub fn run() {
                 env_secret.as_deref(),
             )?;
             let bind = std::env::var("PITA_TAILSCALE_BIND").unwrap_or_else(|_| {
-                format!("127.0.0.1:{}", sync_server::DEFAULT_SYNC_PORT)
+                format!("0.0.0.0:{}", sync_server::DEFAULT_SYNC_PORT)
             });
 
             let state = Arc::new(sync_server::AppState {

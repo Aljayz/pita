@@ -243,6 +243,12 @@ export interface ListenerStatus {
   error: string | null;
 }
 
+export interface SyncEndpoint {
+  label: string;
+  url: string;
+  kind: string;
+}
+
 export interface SyncStatus {
   deviceId: string;
   listener: ListenerStatus;
@@ -250,6 +256,7 @@ export interface SyncStatus {
   pairingSecretMasked: string | null;
   pairingSecretManagedByEnv: boolean;
   suggestedBind: string;
+  endpoints: SyncEndpoint[];
 }
 
 export interface PeerActivityView {

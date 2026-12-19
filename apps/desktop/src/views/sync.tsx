@@ -9,6 +9,7 @@ import {
   LoaderCircle,
   Lock,
   Play,
+  QrCode,
   RefreshCw,
   RotateCw,
   Server,
@@ -16,6 +17,8 @@ import {
   Smartphone,
   Square,
 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
+import { buildPairingQr } from "@pita/validation";
 import {
   listSyncPeers,
   revealPairingSecret,
@@ -25,9 +28,10 @@ import {
   stopSyncListener,
   syncStatus,
   type PeerActivityView,
+  type SyncEndpoint,
   type SyncStatus,
 } from "../api";
-import { Button, EmptyState, ErrorBanner, Field, Input, Pill } from "../components/primitives";
+import { Button, EmptyState, ErrorBanner, Field, Input, Pill, Select } from "../components/primitives";
 import { formatTime } from "../format";
 
 async function copyText(text: string): Promise<boolean> {
@@ -62,6 +66,26 @@ const STATUS_TONE: Record<string, "positive" | "warning" | "negative" | "neutral
   error: "negative",
 };
 
+function hostFromAddress(address: string): string {
+  const trimmed = address.trim();
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+    return end > 1 ? trimmed.slice(1, end) : trimmed;
+  }
+  const separator = trimmed.lastIndexOf(":");
+  return separator > 0 ? trimmed.slice(0, separator) : trimmed;
+}
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return normalized === "localhost" || normalized === "::1" || normalized.startsWith("127.");
+}
+
+function isWildcardHost(host: string): boolean {
+  const normalized = host.toLowerCase();
+  return normalized === "" || normalized === "0.0.0.0" || normalized === "::" || normalized === "[::]";
+}
+
 export function SyncView({
   notify,
 }: {
@@ -81,6 +105,11 @@ export function SyncView({
   const [customSecret, setCustomSecret] = useState("");
   const [showCustomSecret, setShowCustomSecret] = useState(false);
   const [secretError, setSecretError] = useState<string | null>(null);
+
+  const [showQr, setShowQr] = useState(false);
+  const [qrSecret, setQrSecret] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [selectedEndpointUrl, setSelectedEndpointUrl] = useState("");
 
   const refresh = useCallback(async (includeBindDefault: boolean) => {
     try {
@@ -118,6 +147,39 @@ export function SyncView({
           ? "Error"
           : "Stopped";
 
+  const visibleSecret = rotatedSecret ?? revealedSecret;
+  const endpointOptions: SyncEndpoint[] = running
+    ? status?.endpoints && status.endpoints.length > 0
+      ? status.endpoints
+      : listener?.boundAddr && !isWildcardHost(hostFromAddress(listener.boundAddr))
+        ? [
+            {
+              label: isLoopbackHost(hostFromAddress(listener.boundAddr))
+                ? "Loopback (ADB reverse only)"
+                : "Active listener",
+              url: `http://${listener.boundAddr}`,
+              kind: "custom",
+            },
+          ]
+        : []
+    : [];
+  const activeEndpoint =
+    endpointOptions.find((endpoint) => endpoint.url === selectedEndpointUrl) ??
+    endpointOptions[0] ??
+    null;
+  const loopbackBind = running && isLoopbackHost(hostFromAddress(listener?.boundAddr ?? listener?.bind ?? ""));
+  const manualEndpointUrl =
+    activeEndpoint?.url ??
+    (listener?.boundAddr ? `http://${listener.boundAddr}` : "http://<desktop-tailscale-ip>:47821");
+  const activeEndpointPort = activeEndpoint?.url.match(/:(\d+)\/?$/)?.[1] ?? "47821";
+
+  useEffect(() => {
+    if (showQr && !running) {
+      setShowQr(false);
+      setQrSecret(null);
+    }
+  }, [running, showQr]);
+
   const handleToggleListener = async () => {
     if (actionBusy) return;
     setError(null);
@@ -125,6 +187,8 @@ export function SyncView({
       setActionBusy("listener");
       try {
         await stopSyncListener();
+        setShowQr(false);
+        setQrSecret(null);
         notify("ok", "Sync listener stopped.");
         await refresh(false);
       } catch (stopError) {
@@ -136,7 +200,7 @@ export function SyncView({
     }
     const bind = bindInput.trim();
     if (!bind) {
-      setError("Enter a bind address such as 127.0.0.1:47821 or your Tailscale IP.");
+      setError("Enter a bind address such as 0.0.0.0:47821 or your Tailscale IP.");
       return;
     }
     setActionBusy("listener");
@@ -186,6 +250,7 @@ export function SyncView({
       const nextSecret = await rotatePairingSecret();
       setRotatedSecret(nextSecret);
       setRevealedSecret(null);
+      if (showQr) setQrSecret(nextSecret);
       notify("ok", "Pairing secret rotated. Copy it now.");
       await refresh(false);
     } catch (rotateError) {
@@ -213,6 +278,7 @@ export function SyncView({
       setCustomSecret("");
       setRevealedSecret(null);
       setRotatedSecret(null);
+      if (showQr) setQrSecret(secret);
       notify("ok", `Pairing secret saved (${masked}).`);
       await refresh(false);
     } catch (saveError) {
@@ -222,13 +288,46 @@ export function SyncView({
     }
   };
 
-  const endpointUrl = listener?.boundAddr
-    ? `http://${listener.boundAddr}`
-    : bindInput.trim()
-      ? `http://${bindInput.trim()}`
-      : "http://<desktop-tailscale-ip>:47821";
+  const handleToggleQr = async () => {
+    setQrError(null);
+    if (showQr) {
+      setShowQr(false);
+      setQrSecret(null);
+      return;
+    }
+    if (!running) {
+      setQrError("Start the sync listener before showing a pairing QR code.");
+      return;
+    }
+    if (!activeEndpoint) {
+      setQrError(
+        "No reachable Tailscale or local network address is available. Bind the listener to 0.0.0.0:47821 or your Tailscale IP.",
+      );
+      return;
+    }
+    try {
+      const secret = visibleSecret ?? (await revealPairingSecret());
+      setQrSecret(secret);
+      setShowQr(true);
+    } catch (qrRevealError) {
+      setQrError(qrRevealError instanceof Error ? qrRevealError.message : String(qrRevealError));
+    }
+  };
 
-  const visibleSecret = rotatedSecret ?? revealedSecret;
+  let qrPayload: string | null = null;
+  let qrBuildError: string | null = null;
+  if (showQr && qrSecret && activeEndpoint) {
+    try {
+      qrPayload = buildPairingQr({
+        endpoint: activeEndpoint.url,
+        secret: qrSecret,
+        deviceId: status?.deviceId ?? null,
+      });
+    } catch (qrError) {
+      qrBuildError = qrError instanceof Error ? qrError.message : String(qrError);
+    }
+  }
+
   const maskedSecret = status?.pairingSecretMasked ?? "Not configured";
 
   return (
@@ -291,7 +390,7 @@ export function SyncView({
               <div className="flex flex-wrap items-end gap-2">
                 <Field
                   label="Bind address (host:port)"
-                  hint="Use 127.0.0.1:47821 for local use, or your Tailscale IP so your phone can reach it."
+                  hint="Use 0.0.0.0:47821 to listen on Tailscale and local Wi-Fi, or bind a specific Tailscale/LAN IP."
                   className="min-w-[240px] flex-1"
                 >
                   <Input
@@ -301,7 +400,7 @@ export function SyncView({
                       setBindInput(event.target.value);
                     }}
                     disabled={running}
-                    placeholder="127.0.0.1:47821"
+                    placeholder="0.0.0.0:47821"
                     className="font-mono"
                     aria-label="Listener bind address"
                   />
@@ -329,7 +428,7 @@ export function SyncView({
                 <Lock size={13} className="mt-0.5 shrink-0 text-accent" />
                 <span>
                   The listener auto-starts on launch using <code className="font-mono">PITA_TAILSCALE_BIND</code>{" "}
-                  (default <code className="font-mono">127.0.0.1:47821</code>). Every sync route except{" "}
+                  (default <code className="font-mono">0.0.0.0:47821</code>). Every sync route except{" "}
                   <code className="font-mono">/v1/health</code> requires an HMAC-SHA256 signature with the
                   pairing secret. Media route uploads are verified against their SHA-256 digest.
                 </span>
@@ -461,44 +560,139 @@ export function SyncView({
               <Smartphone size={15} className="text-accent" />
               <h2 className="text-sm font-semibold tracking-tight text-ink">Pair a phone</h2>
             </header>
-            <ol className="flex list-none flex-col gap-3 p-4 text-xs leading-5 text-muted">
-              <li className="flex gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
-                  1
-                </span>
-                <span>
-                  Keep the listener running and make sure the phone can reach this desktop over
-                  Tailscale or your local network.
-                </span>
-              </li>
-              <li className="flex gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
-                  2
-                </span>
-                <span>
-                  On the phone open <span className="font-medium text-ink">Sync</span> and choose{" "}
-                  <span className="font-medium text-ink">Desktop P2P</span>.
-                </span>
-              </li>
-              <li className="flex gap-2.5">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
-                  3
-                </span>
-                <span>
-                  Enter the endpoint{" "}
+            <div className="flex flex-col gap-4 p-4">
+              <ol className="flex list-none flex-col gap-3 text-xs leading-5 text-muted">
+                <li className="flex gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
+                    1
+                  </span>
+                  <span>
+                    Keep the listener running and reachable over Tailscale or local Wi-Fi.
+                  </span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
+                    2
+                  </span>
+                  <span>
+                    On the phone open <span className="font-medium text-ink">Sync</span>, choose{" "}
+                    <span className="font-medium text-ink">Desktop P2P</span> and tap{" "}
+                    <span className="font-medium text-ink">Scan desktop QR</span>.
+                  </span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10px] font-semibold text-accent">
+                    3
+                  </span>
+                  <span>
+                    Point the camera at the code below. The phone saves the endpoint and HMAC
+                    secret in SecureStore, then verifies the signed P2P link.
+                  </span>
+                </li>
+              </ol>
+
+              {loopbackBind ? (
+                <div className="flex items-start gap-2 rounded-lg border border-warning/25 bg-warning-soft px-3 py-2.5 text-[11px] leading-4 text-warning">
+                  <CircleAlert size={13} className="mt-0.5 shrink-0" />
+                  <span>
+                    The listener is bound to loopback, so a phone cannot reach it. Change the bind
+                    address to <code className="font-mono">0.0.0.0:47821</code> or your Tailscale IP,
+                    then restart the listener.
+                  </span>
+                </div>
+              ) : null}
+
+              <Button
+                variant={showQr ? "secondary" : "primary"}
+                onClick={() => void handleToggleQr()}
+                disabled={!running && !showQr}
+                className="w-full"
+              >
+                <QrCode size={14} />
+                {showQr ? "Hide pairing QR" : "Show pairing QR"}
+              </Button>
+
+              {qrError ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-negative/20 bg-negative-soft px-3 py-2 text-xs text-negative"
+                >
+                  <CircleAlert size={14} className="mt-0.5 shrink-0" />
+                  <span className="selectable">{qrError}</span>
+                </div>
+              ) : null}
+
+              {showQr && qrPayload && activeEndpoint ? (
+                <div className="flex flex-col items-center gap-3 rounded-xl border border-line bg-canvas p-4">
+                  {endpointOptions.length > 1 ? (
+                    <label className="flex w-full flex-col gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                        Phone-facing address
+                      </span>
+                      <Select
+                        value={activeEndpoint.url}
+                        onChange={(event) => setSelectedEndpointUrl(event.target.value)}
+                        className="font-mono text-xs"
+                        aria-label="Pairing endpoint address"
+                      >
+                        {endpointOptions.map((endpoint) => (
+                          <option key={endpoint.url} value={endpoint.url}>
+                            {endpoint.label} · {endpoint.url}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  ) : null}
+                  <div className="rounded-xl border border-line bg-white p-3 shadow-[0_1px_2px_rgba(20,32,27,0.06),0_8px_18px_-10px_rgba(20,32,27,0.18)]">
+                    <QRCodeSVG
+                      value={qrPayload}
+                      size={184}
+                      level="M"
+                      marginSize={2}
+                      fgColor="#14251D"
+                      bgColor="#FFFFFF"
+                      title="Pita desktop pairing QR code"
+                    />
+                  </div>
+                  <div className="w-full text-center">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                      {activeEndpoint.label}
+                    </div>
+                    <code className="mt-1 block break-all text-xs text-ink">
+                      {activeEndpoint.url}
+                    </code>
+                    <div className="mt-1 text-[10px] text-muted">
+                      Port {activeEndpointPort} · v1 payload · HMAC-SHA256
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] leading-4 text-muted">
+                    <ShieldCheck size={13} className="mt-0.5 shrink-0 text-accent" />
+                    <span>
+                      This code contains the current pairing secret. Show it only while scanning on
+                      your own phone.
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              {qrBuildError ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-negative/20 bg-negative-soft px-3 py-2 text-xs text-negative"
+                >
+                  {qrBuildError}
+                </div>
+              ) : null}
+
+              {!showQr ? (
+                <p className="text-[11px] leading-4 text-muted">
+                  Manual fallback: enter endpoint{" "}
                   <code className="break-all rounded bg-surface-muted px-1 py-0.5 font-mono text-[11px] text-ink">
-                    {endpointUrl}
+                    {manualEndpointUrl}
                   </code>{" "}
                   and the pairing secret above.
-                </span>
-              </li>
-            </ol>
-            <div className="mx-4 mb-4 flex items-start gap-2 rounded-lg border border-line bg-surface-muted/40 px-3 py-2.5 text-[11px] leading-4 text-muted">
-              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-accent" />
-              <span>
-                QR pairing is not generated in this build. Share the endpoint and secret directly
-                with your own phone.
-              </span>
+                </p>
+              ) : null}
             </div>
           </section>
 

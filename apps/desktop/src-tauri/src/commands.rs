@@ -1,3 +1,4 @@
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use rusqlite::Connection;
@@ -32,6 +33,95 @@ fn mask_secret(secret: &str) -> String {
     format!("{prefix}...{suffix}")
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncEndpointPayload {
+    pub label: String,
+    pub url: String,
+    pub kind: String,
+}
+
+fn bind_host_port(bind: &str) -> (&str, u16) {
+    match bind.trim().rsplit_once(':') {
+        Some((host, port)) => (
+            host.trim().trim_start_matches('[').trim_end_matches(']'),
+            port.parse::<u16>().unwrap_or(sync_server::DEFAULT_SYNC_PORT),
+        ),
+        None => (bind.trim(), sync_server::DEFAULT_SYNC_PORT),
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == "localhost" || host == "::1" || host.starts_with("127.")
+}
+
+fn is_wildcard_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host.is_empty() || host == "0.0.0.0" || host == "::"
+}
+
+fn classify_ipv4(ip: Ipv4Addr) -> (u8, &'static str, &'static str) {
+    let octets = ip.octets();
+    if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+        (0, "tailscale", "Tailscale")
+    } else if ip.is_private() {
+        (1, "lan", "Local network")
+    } else {
+        (2, "network", "Network")
+    }
+}
+
+fn format_host_for_url(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+/// Reachable phone endpoints for the active listener. Loopback binds return
+/// no LAN/Tailscale endpoints because phones cannot route to them.
+fn available_endpoints(bind: &str) -> Vec<SyncEndpointPayload> {
+    let (raw_host, port) = bind_host_port(bind);
+    if raw_host.is_empty() || is_loopback_host(raw_host) {
+        return Vec::new();
+    }
+    if !is_wildcard_host(raw_host) {
+        return vec![SyncEndpointPayload {
+            label: "Active listener".to_string(),
+            url: format!("http://{}:{port}", format_host_for_url(raw_host)),
+            kind: "custom".to_string(),
+        }];
+    }
+
+    let mut candidates: Vec<(u8, Ipv4Addr, &'static str, &'static str)> = Vec::new();
+    if let Ok(interfaces) = if_addrs::get_if_addrs() {
+        for interface in interfaces {
+            if let if_addrs::IfAddr::V4(v4) = interface.addr {
+                let ip = v4.ip;
+                if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() {
+                    continue;
+                }
+                if candidates.iter().any(|(_, existing, _, _)| *existing == ip) {
+                    continue;
+                }
+                let (rank, kind, label) = classify_ipv4(ip);
+                candidates.push((rank, ip, kind, label));
+            }
+        }
+    }
+    candidates.sort_by_key(|(rank, ip, _, _)| (*rank, *ip));
+    candidates
+        .into_iter()
+        .map(|(_, ip, kind, label)| SyncEndpointPayload {
+            label: label.to_string(),
+            url: format!("http://{ip}:{port}"),
+            kind: kind.to_string(),
+        })
+        .collect()
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusPayload {
@@ -41,6 +131,7 @@ pub struct SyncStatusPayload {
     pub pairing_secret_masked: Option<String>,
     pub pairing_secret_managed_by_env: bool,
     pub suggested_bind: String,
+    pub endpoints: Vec<SyncEndpointPayload>,
 }
 
 // ---------------------------------------------------------------------------
@@ -205,10 +296,11 @@ pub fn sync_status(state: State<'_, Arc<AppState>>) -> Result<SyncStatusPayload,
         .clone();
     let peer_count = sync_server::peer_views(app_state).len();
     let suggested_bind = if listener.bind.trim().is_empty() {
-        format!("127.0.0.1:{}", sync_server::DEFAULT_SYNC_PORT)
+        format!("0.0.0.0:{}", sync_server::DEFAULT_SYNC_PORT)
     } else {
         listener.bind.clone()
     };
+    let endpoints = available_endpoints(&listener.bind);
     Ok(SyncStatusPayload {
         device_id: app_state.device_id.clone(),
         listener,
@@ -219,6 +311,7 @@ pub fn sync_status(state: State<'_, Arc<AppState>>) -> Result<SyncStatusPayload,
             .filter(|value| keystore::is_valid_pairing_secret(value))
             .is_some(),
         suggested_bind,
+        endpoints,
     })
 }
 
@@ -284,4 +377,32 @@ pub fn list_sync_peers(
     state: State<'_, Arc<AppState>>,
 ) -> Result<Vec<sync_server::PeerActivityView>, String> {
     Ok(sync_server::peer_views(state.inner()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_and_non_wildcard_binds() {
+        assert!(available_endpoints("127.0.0.1:47821").is_empty());
+        assert!(available_endpoints("localhost:47821").is_empty());
+        assert_eq!(
+            available_endpoints("192.168.1.20:50000"),
+            vec![SyncEndpointPayload {
+                label: "Active listener".to_string(),
+                url: "http://192.168.1.20:50000".to_string(),
+                kind: "custom".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn classifies_tailscale_lan_and_public_ipv4() {
+        assert_eq!(classify_ipv4(Ipv4Addr::new(100, 64, 0, 10)).0, 0);
+        assert_eq!(classify_ipv4(Ipv4Addr::new(100, 64, 0, 10)).1, "tailscale");
+        assert_eq!(classify_ipv4(Ipv4Addr::new(192, 168, 1, 20)).0, 1);
+        assert_eq!(classify_ipv4(Ipv4Addr::new(10, 0, 0, 5)).1, "lan");
+        assert_eq!(classify_ipv4(Ipv4Addr::new(8, 8, 8, 8)).1, "network");
+    }
 }

@@ -13,8 +13,10 @@
   "dependencies": {
     "@pita/shared-schema": "workspace:*",
     "@pita/ui-tokens": "workspace:*",
+    "@pita/validation": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "lucide-react": "^1.91.0",
+    "qrcode.react": "4.2.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
