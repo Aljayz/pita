@@ -443,7 +443,7 @@ export function TransactionEditor({
                     aria-pressed={kind === option}
                     className={`rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
                       kind === option
-                        ? "bg-surface text-accent shadow-[0_1px_2px_rgba(20,32,27,0.08)]"
+                        ? "bg-surface text-accent shadow-sm"
                         : "text-muted hover:text-ink"
                     }`}
                   >

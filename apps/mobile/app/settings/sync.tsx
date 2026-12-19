@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   Laptop,
+  Palette,
   QrCode,
   RefreshCw,
   Unplug,
@@ -27,7 +28,14 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { isValidPairingSecret, parsePairingQr } from "@pita/validation";
-import { copy, plainCloudError, plainError, SCAN_QR_ERROR } from "@pita/ui-tokens";
+import {
+  copy,
+  darkColors,
+  plainCloudError,
+  plainError,
+  SCAN_QR_ERROR,
+  type ThemePreference,
+} from "@pita/ui-tokens";
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -63,6 +71,7 @@ import {
   subscribeLiveSync,
   triggerLiveSync,
 } from "../../src/sync/live-sync";
+import { useTheme } from "../../src/theme/theme";
 
 const SYNC_MODES: Array<{ value: SyncMode; label: string; description: string }> = [
   { value: "local_only", label: "Local only", description: "No network sync. Your data stays on this phone." },
@@ -79,6 +88,12 @@ const SYNC_MODES: Array<{ value: SyncMode; label: string; description: string }>
 ];
 
 const DESKTOP_URL_PATTERN = /^https?:\/\/[^/\s]+/i;
+
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string }> = [
+  { value: "system", label: copy.appearance.system },
+  { value: "light", label: copy.appearance.light },
+  { value: "dark", label: copy.appearance.dark },
+];
 
 type PeerState = "idle" | "checking" | "online" | "offline";
 
@@ -101,13 +116,14 @@ function SecretInput({
   placeholder: string;
   accessibilityLabel: string;
 }) {
+  const { palette } = useTheme();
   return (
     <View className="flex-row items-center rounded-xl border border-line bg-surface px-3">
       <TextInput
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#7B8A83"
+        placeholderTextColor={palette.muted}
         secureTextEntry={!visible}
         autoCapitalize="none"
         autoCorrect={false}
@@ -120,13 +136,18 @@ function SecretInput({
         hitSlop={8}
         onPress={onToggleVisible}
       >
-        {visible ? <EyeOff size={17} color="#5B6B63" /> : <Eye size={17} color="#5B6B63" />}
+        {visible ? (
+          <EyeOff size={17} color={palette.muted} />
+        ) : (
+          <Eye size={17} color={palette.muted} />
+        )}
       </Pressable>
     </View>
   );
 }
 
 export default function SyncSettingsScreen() {
+  const { palette, preference, setPreference } = useTheme();
   const [deviceId, setDeviceId] = useState("");
   const [cursors, setCursors] = useState<SyncCursorView[]>([]);
   const [localChanges, setLocalChanges] = useState(0);
@@ -536,22 +557,22 @@ export default function SyncSettingsScreen() {
 
   const peerDotColor =
     peerState === "online"
-      ? "#1D7A46"
+      ? palette.positive
       : peerState === "offline"
-        ? "#B23A2B"
+        ? palette.negative
         : peerState === "checking"
-          ? "#9A6700"
-          : "#5B6B63";
+          ? palette.warning
+          : palette.muted;
   const liveSyncDotColor =
     mode === "local_only"
-      ? "#5B6B63"
+      ? palette.muted
       : liveSync.status === "success"
-        ? "#1D7A46"
+        ? palette.positive
         : liveSync.status === "syncing"
-          ? "#9A6700"
+          ? palette.warning
           : liveSync.status === "error"
-            ? "#B23A2B"
-            : "#5B6B63";
+            ? palette.negative
+            : palette.muted;
   const liveSyncLabel =
     mode === "local_only"
       ? "Local only"
@@ -572,6 +593,38 @@ export default function SyncSettingsScreen() {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
       >
+        <View className="gap-3 rounded-xl border border-line bg-surface p-4">
+          <View className="flex-row items-center gap-2">
+            <Palette size={16} color={palette.accent} />
+            <Text className="text-base font-semibold text-ink">{copy.appearance.title}</Text>
+          </View>
+          <Text className="text-xs text-muted">{copy.appearance.hint}</Text>
+          <View className="flex-row gap-2">
+            {THEME_OPTIONS.map((option) => {
+              const active = preference === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setPreference(option.value)}
+                  className={`flex-1 items-center rounded-lg border py-2 active:opacity-80 ${
+                    active ? "border-accent bg-accent-soft" : "border-line bg-canvas"
+                  }`}
+                >
+                  <Text
+                    className={`text-sm font-semibold ${
+                      active ? "text-accent" : "text-ink"
+                    }`}
+                  >
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
         <View className="rounded-xl border border-line bg-surface p-4">
           <SectionTitle>This phone</SectionTitle>
           <Text className="mt-2 text-sm font-semibold text-ink">
@@ -615,7 +668,7 @@ export default function SyncSettingsScreen() {
                     <Text className={`text-sm font-semibold ${active ? "text-accent" : "text-ink"}`}>
                       {option.label}
                     </Text>
-                    {active ? <Check size={16} color="#0E6B4E" /> : null}
+                    {active ? <Check size={16} color={palette.accent} /> : null}
                   </View>
                   <Text className="mt-1 text-xs leading-4 text-muted">{option.description}</Text>
                 </Pressable>
@@ -626,7 +679,7 @@ export default function SyncSettingsScreen() {
 
         <View className="gap-3 rounded-xl border border-line bg-surface p-4">
           <View className="flex-row items-center gap-2">
-            <Laptop size={16} color="#0E6B4E" />
+            <Laptop size={16} color={palette.accent} />
             <Text className="text-base font-semibold text-ink">{copy.sync.desktopName}</Text>
           </View>
           <Text className="text-xs leading-4 text-muted">
@@ -637,7 +690,7 @@ export default function SyncSettingsScreen() {
             onPress={() => void openScanner()}
             className="flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3 active:opacity-85"
           >
-            <QrCode size={17} color="#FFFFFF" />
+            <QrCode size={17} color={palette.onAccent} />
             <Text className="text-sm font-semibold text-accent-foreground">Scan desktop QR code</Text>
           </Pressable>
           <View className="flex-row items-center gap-2">
@@ -649,7 +702,7 @@ export default function SyncSettingsScreen() {
             value={desktopUrl}
             onChangeText={setDesktopUrl}
             placeholder="http://100.64.0.10:47821"
-            placeholderTextColor="#7B8A83"
+            placeholderTextColor={palette.muted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -681,11 +734,11 @@ export default function SyncSettingsScreen() {
               className="flex-1 flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted"
             >
               {peerState === "online" ? (
-                <Wifi size={16} color="#1D7A46" />
+                <Wifi size={16} color={palette.positive} />
               ) : peerState === "offline" ? (
-                <WifiOff size={16} color="#B23A2B" />
+                <WifiOff size={16} color={palette.negative} />
               ) : (
-                <RefreshCw size={15} color="#5B6B63" />
+                <RefreshCw size={15} color={palette.muted} />
               )}
               <Text className="text-sm font-semibold text-ink">
                 {peerState === "checking" ? "Checking…" : "Check connection"}
@@ -711,9 +764,9 @@ export default function SyncSettingsScreen() {
               className="flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3.5 active:opacity-85 disabled:opacity-60"
             >
               {syncing ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={palette.onAccent} />
               ) : (
-                <RefreshCw size={17} color="#FFFFFF" strokeWidth={2.2} />
+                <RefreshCw size={17} color={palette.onAccent} strokeWidth={2.2} />
               )}
               <Text className="text-sm font-semibold text-accent-foreground">
                 {syncing ? copy.sync.syncingChanges : copy.sync.syncNow}
@@ -729,7 +782,7 @@ export default function SyncSettingsScreen() {
 
         {feedback ? (
           <View className="flex-row items-start gap-2 rounded-xl bg-positive-soft px-3 py-3">
-            <Check size={17} color="#1D7A46" />
+            <Check size={17} color={palette.positive} />
             <Text selectable className="flex-1 text-sm text-positive">
               {feedback}
             </Text>
@@ -737,7 +790,7 @@ export default function SyncSettingsScreen() {
         ) : null}
         {error ? (
           <View className="flex-row items-start gap-2 rounded-xl bg-negative-soft px-3 py-3">
-            <CircleAlert size={17} color="#B23A2B" />
+            <CircleAlert size={17} color={palette.negative} />
             <Text selectable className="flex-1 text-sm text-negative">
               {error}
             </Text>
@@ -747,7 +800,7 @@ export default function SyncSettingsScreen() {
         <View className="gap-3 rounded-xl border border-line bg-surface p-4">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
-              <Cloud size={16} color="#1F5F86" />
+              <Cloud size={16} color={palette.info} />
               <Text className="text-base font-semibold text-ink">Cloud sync (optional)</Text>
             </View>
             {hasStoredSupabase ? (
@@ -764,7 +817,7 @@ export default function SyncSettingsScreen() {
             value={supabaseUrl}
             onChangeText={setSupabaseUrl}
             placeholder="https://your-project.supabase.co"
-            placeholderTextColor="#7B8A83"
+            placeholderTextColor={palette.muted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -804,7 +857,7 @@ export default function SyncSettingsScreen() {
               onPress={() => void handleDisconnectCloud()}
               className="flex-row items-center justify-center gap-1.5 rounded-xl border border-line py-2.5 active:bg-negative-soft disabled:opacity-60"
             >
-              <Unplug size={15} color="#B23A2B" />
+              <Unplug size={15} color={palette.negative} />
               <Text className="text-sm font-semibold text-negative">Disconnect cloud sync</Text>
             </Pressable>
           ) : null}
@@ -907,7 +960,10 @@ export default function SyncSettingsScreen() {
         statusBarTranslucent
         onRequestClose={closeScanner}
       >
-        <View className="flex-1 bg-ink" style={{ paddingTop: insets.top }}>
+        <View
+          className="flex-1"
+          style={{ paddingTop: insets.top, backgroundColor: darkColors.canvas }}
+        >
           <View className="flex-row items-center justify-between px-5 py-4">
             <View className="flex-1 pr-3">
               <Text className="text-base font-semibold text-white">Scan desktop QR code</Text>
@@ -921,14 +977,14 @@ export default function SyncSettingsScreen() {
               onPress={closeScanner}
               className="h-10 w-10 items-center justify-center rounded-full bg-white/10 active:bg-white/20"
             >
-              <X size={20} color="#FFFFFF" />
+              <X size={20} color={darkColors.ink} />
             </Pressable>
           </View>
 
           {!cameraPermission?.granted ? (
             <View className="flex-1 items-center justify-center gap-4 px-8 pb-10">
               <View className="h-16 w-16 items-center justify-center rounded-full bg-white/10">
-                <Camera size={28} color="#FFFFFF" />
+                <Camera size={28} color={darkColors.ink} />
               </View>
               <Text selectable className="text-center text-sm leading-5 text-white">
                 Pita needs camera access to scan the QR code on your desktop.
@@ -942,7 +998,7 @@ export default function SyncSettingsScreen() {
               <Pressable
                 accessibilityRole="button"
                 onPress={() => void requestCameraPermission()}
-                className="rounded-xl bg-white px-5 py-3 active:opacity-85"
+                className="rounded-xl border border-line bg-surface px-5 py-3 active:opacity-85"
               >
                 <Text className="text-sm font-semibold text-ink">Allow camera</Text>
               </Pressable>
@@ -969,20 +1025,20 @@ export default function SyncSettingsScreen() {
                 style={{ paddingBottom: Math.max(insets.bottom, 20) + 8 }}
               >
                 {scannerError ? (
-                  <View className="rounded-xl border border-negative/30 bg-ink/90 px-4 py-3">
+                  <View className="rounded-xl border border-negative/30 bg-black/70 px-4 py-3">
                     <Text selectable className="text-center text-sm text-white">
                       {scannerError}
                     </Text>
                     <Pressable
                       accessibilityRole="button"
                       onPress={handleScanAgain}
-                      className="mt-3 items-center rounded-lg bg-white py-2.5 active:opacity-85"
+                      className="mt-3 items-center rounded-lg border border-line bg-surface py-2.5 active:opacity-85"
                     >
                       <Text className="text-sm font-semibold text-ink">Scan again</Text>
                     </Pressable>
                   </View>
                 ) : (
-                  <View className="rounded-xl bg-ink/75 px-4 py-3">
+                  <View className="rounded-xl bg-black/65 px-4 py-3">
                     <Text className="text-center text-sm text-white">
                       Align the desktop QR code inside the frame.
                     </Text>

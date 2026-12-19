@@ -26,6 +26,7 @@ import {
   type TransactionView,
 } from "../api";
 import { TransactionEditor } from "../components/transaction-editor";
+import { useTheme } from "../theme";
 import {
   Button,
   ErrorBanner,
@@ -169,6 +170,7 @@ function CategoryCell({
   notify: (kind: "ok" | "error", message: string) => void;
   onChanged: () => void;
 }) {
+  const { palette } = useTheme();
   const [saving, setSaving] = useState(false);
   const known = row.categoryId
     ? categories.some((category) => category.id === row.categoryId)
@@ -198,7 +200,7 @@ function CategoryCell({
     >
       <span
         className="h-2 w-2 shrink-0 rounded-full"
-        style={{ backgroundColor: row.categoryColor ?? "#5B6B63" }}
+        style={{ backgroundColor: row.categoryColor ?? palette.muted }}
       />
       <select
         value={row.categoryId ?? ""}
@@ -657,7 +659,7 @@ export function TransactionsView({
               checked={rows.length > 0 && selectedIds.size === rows.length}
               onChange={selectAllLoaded}
               disabled={rows.length === 0}
-              className="h-3.5 w-3.5 accent-[#0E6B4E]"
+              className="h-3.5 w-3.5 accent-accent"
             />
             <span>Date</span>
             <span>Transaction</span>
@@ -754,7 +756,7 @@ export function TransactionsView({
                         aria-label={`Select ${row.title}`}
                         onClick={(event) => event.stopPropagation()}
                         onChange={() => toggleSelected(row.id)}
-                        className="h-3.5 w-3.5 accent-[#0E6B4E]"
+                        className="h-3.5 w-3.5 accent-accent"
                       />
                       <span className="truncate text-[11px] text-muted">
                         {formatCompactDate(row.occurredAt)}

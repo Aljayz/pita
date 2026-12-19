@@ -1,42 +1,58 @@
 /* Shared Tailwind CSS v3 / NativeWind 4.2.7 preset for Project Pita. */
 const tokens = require("./tokens.json");
 
-const light = tokens.colors.light;
 const dark = tokens.colors.dark;
+
+const cssVarName = (name) =>
+  `--color-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
+
+const hexToRgbChannels = (hex) => {
+  const match = /^#([0-9a-fA-F]{6})$/.exec(hex);
+  if (!match) return "0 0 0";
+  const value = match[1];
+  return `${parseInt(value.slice(0, 2), 16)} ${parseInt(value.slice(2, 4), 16)} ${parseInt(value.slice(4, 6), 16)}`;
+};
+
+const cssVariablesFor = (palette) =>
+  Object.fromEntries(
+    Object.entries(palette).map(([name, hex]) => [cssVarName(name), hexToRgbChannels(hex)]),
+  );
+
+const tokenColor = (name) => `rgb(var(${cssVarName(name)}) / <alpha-value>)`;
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   theme: {
     extend: {
       colors: {
-        canvas: light.canvas,
+        canvas: tokenColor("canvas"),
         surface: {
-          DEFAULT: light.surface,
-          muted: light.surfaceMuted,
+          DEFAULT: tokenColor("surface"),
+          muted: tokenColor("surfaceMuted"),
         },
-        ink: light.ink,
-        muted: light.muted,
-        line: light.line,
+        ink: tokenColor("ink"),
+        muted: tokenColor("muted"),
+        line: tokenColor("line"),
         accent: {
-          DEFAULT: light.accent,
-          soft: light.accentSoft,
-          foreground: light.onAccent,
+          DEFAULT: tokenColor("accent"),
+          soft: tokenColor("accentSoft"),
+          foreground: tokenColor("onAccent"),
         },
         positive: {
-          DEFAULT: light.positive,
-          soft: light.positiveSoft,
+          DEFAULT: tokenColor("positive"),
+          soft: tokenColor("positiveSoft"),
         },
         negative: {
-          DEFAULT: light.negative,
-          soft: light.negativeSoft,
+          DEFAULT: tokenColor("negative"),
+          soft: tokenColor("negativeSoft"),
         },
         warning: {
-          DEFAULT: light.warning,
-          soft: light.warningSoft,
+          DEFAULT: tokenColor("warning"),
+          soft: tokenColor("warningSoft"),
         },
         info: {
-          DEFAULT: light.info,
-          soft: light.infoSoft,
+          DEFAULT: tokenColor("info"),
+          soft: tokenColor("infoSoft"),
         },
       },
       fontFamily: {
@@ -61,3 +77,6 @@ module.exports = {
 };
 
 module.exports.darkColors = dark;
+module.exports.cssVariablesFor = cssVariablesFor;
+module.exports.cssVarName = cssVarName;
+module.exports.hexToRgbChannels = hexToRgbChannels;

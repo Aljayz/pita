@@ -10,6 +10,7 @@ import {
 } from "../api";
 import { BudgetEditor } from "../components/budget-editor";
 import { plainError } from "@pita/ui-tokens";
+import { useTheme } from "../theme";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
 import {
   budgetPeriodTitle,
@@ -30,12 +31,6 @@ const STATUS_LABEL = {
   over: "Over budget",
 } as const;
 
-const BAR_COLOR = {
-  healthy: "#1D7A46",
-  warning: "#9A6700",
-  over: "#B23A2B",
-} as const;
-
 function EnvelopeRow({
   allocation,
   budget,
@@ -45,6 +40,7 @@ function EnvelopeRow({
   budget: BudgetView;
   periodLabel: string;
 }) {
+  const { palette } = useTheme();
   const convertedSpent = convertCurrencyAmountsTo(
     allocation.spentByCurrency,
     budget.currencyCode,
@@ -71,6 +67,11 @@ function EnvelopeRow({
         ? 100
         : 0;
   const hasOtherCurrency = convertedSpent.missingCurrency || convertedPrevious.missingCurrency;
+  const barColor = {
+    healthy: palette.positive,
+    warning: palette.warning,
+    over: palette.negative,
+  }[summary.status];
 
   return (
     <li className="flex flex-col gap-2 px-4 py-3.5">
@@ -96,7 +97,7 @@ function EnvelopeRow({
       <div className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
         <div
           className="h-full rounded-full transition-[width] duration-500"
-          style={{ width: `${barWidth}%`, backgroundColor: BAR_COLOR[summary.status] }}
+          style={{ width: `${barWidth}%`, backgroundColor: barColor }}
         />
       </div>
 
@@ -156,6 +157,7 @@ export function BudgetsView({
   notify: (kind: "ok" | "error", message: string) => void;
   syncRevision?: number;
 }) {
+  const { palette } = useTheme();
   const windows = useMemo(
     () => ({
       monthly: budgetPeriodWindow("monthly"),
@@ -449,10 +451,10 @@ export function BudgetsView({
                             width: `${Math.max(totalPct, budgetSpent > 0 ? 2 : 0)}%`,
                             backgroundColor:
                               budgetSpent > totalLimit
-                                ? "#B23A2B"
+                                ? palette.negative
                                 : totalPct >= 80
-                                  ? "#9A6700"
-                                  : "#1D7A46",
+                                  ? palette.warning
+                                  : palette.positive,
                           }}
                         />
                       </div>

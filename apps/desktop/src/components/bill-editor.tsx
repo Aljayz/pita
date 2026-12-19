@@ -276,7 +276,7 @@ export function BillEditor({
               type="checkbox"
               checked={autoPay}
               onChange={(event) => setAutoPay(event.target.checked)}
-              className="h-4 w-4 accent-[#0E6B4E]"
+              className="h-4 w-4 accent-accent"
             />
             <span className="text-sm font-medium text-ink">Auto-pay</span>
           </label>

@@ -20,6 +20,7 @@ import { OverviewView } from "./views/overview";
 import { SyncView } from "./views/sync";
 import { TransactionsView } from "./views/transactions";
 import { cx } from "./components/primitives";
+import { ThemeSwitcher } from "./components/theme-switcher";
 import { formatTime } from "./format";
 
 export interface SyncActivity {
@@ -136,16 +137,16 @@ export default function App() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-canvas text-ink">
-      <aside className="flex w-[220px] shrink-0 flex-col bg-[#13231D] text-[#E6EEE9]">
+      <aside className="flex w-[220px] shrink-0 flex-col border-r border-line bg-surface text-ink">
         <div className="flex items-center gap-3 px-5 pb-6 pt-6">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#1D3A2F] text-[15px] font-bold tracking-tight text-[#F2F7F4]">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-accent/20 bg-accent text-[15px] font-bold tracking-tight text-accent-foreground">
             P
           </div>
           <div>
-            <div className="text-base font-semibold leading-tight tracking-tight text-white">
+            <div className="text-base font-semibold leading-tight tracking-tight text-ink">
               Pita
             </div>
-            <div className="text-[11px] leading-tight text-[#93A99E]">Ledger desk</div>
+            <div className="text-[11px] leading-tight text-muted">Ledger desk</div>
           </div>
         </div>
 
@@ -160,16 +161,16 @@ export default function App() {
                 onClick={() => setView(item.key)}
                 aria-current={active ? "page" : undefined}
                 className={cx(
-                  "flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
+                  "flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35",
                   active
-                    ? "bg-white/[0.11] text-white"
-                    : "text-[#A8BBB1] hover:bg-white/[0.06] hover:text-white",
+                    ? "bg-accent-soft text-accent"
+                    : "text-muted hover:bg-surface-muted hover:text-ink",
                 )}
               >
                 <Icon
                   size={15}
                   strokeWidth={active ? 2.2 : 1.9}
-                  className={active ? "text-[#8FD4B8]" : "text-[#8CA095]"}
+                  className={active ? "text-accent" : "text-muted"}
                 />
                 {item.label}
               </button>
@@ -178,12 +179,12 @@ export default function App() {
         </nav>
 
         <div className="p-4">
-          <div className="rounded-lg border border-white/10 bg-white/[0.035] p-3">
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#D6E4DC]">
-              <Lock size={12} className="text-[#8FD4B8]" />
+          <div className="rounded-lg border border-line bg-surface-muted/60 p-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+              <Lock size={12} className="text-accent" />
               {copy.protection.protectedOnDevice}
             </div>
-            <p className="mt-1.5 text-[10px] leading-4 text-[#8FA397]">
+            <p className="mt-1.5 text-[10px] leading-4 text-muted">
               {copy.protection.desktopStorage}
             </p>
           </div>
@@ -198,6 +199,7 @@ export default function App() {
             <span className="font-medium text-ink">{activeLabel}</span>
           </div>
           <div className="flex items-center gap-4 text-[11px] text-muted">
+            <ThemeSwitcher />
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-positive" />
               Saved on this device
@@ -259,7 +261,7 @@ export default function App() {
         <div
           role="status"
           className={cx(
-            "fixed bottom-5 right-5 z-[60] flex max-w-md items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs shadow-[0_8px_24px_-8px_rgba(20,32,27,0.25)]",
+            "toast-panel fixed bottom-5 right-5 z-[60] flex max-w-md items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs",
             toast.kind === "ok"
               ? "border-positive/25 bg-surface text-ink"
               : "border-negative/25 bg-surface text-ink",
