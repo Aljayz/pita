@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   ArrowLeftRight,
   Check,
@@ -36,6 +37,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [categories, setCategories] = useState<CategoryView[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
+  const [syncRevision, setSyncRevision] = useState(0);
 
   const notify = useCallback((kind: "ok" | "error", text: string) => {
     setToast({ id: Date.now(), kind, text });
@@ -68,6 +70,34 @@ export default function App() {
   useEffect(() => {
     void loadCatalog();
   }, [loadCatalog]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ acceptedChanges?: number }>("pita-sync-applied", (event) => {
+      if (disposed) return;
+      const accepted = Number(event.payload?.acceptedChanges ?? 0);
+      setSyncRevision((value) => value + 1);
+      void loadCatalog();
+      notify(
+        "ok",
+        accepted > 0
+          ? `Synced ${accepted} new ${accepted === 1 ? "change" : "changes"} from a paired phone.`
+          : "Paired peer synced changes.",
+      );
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {
+        // Running outside Tauri (for example Vite preview) has no event bridge.
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadCatalog, notify]);
 
   const activeLabel = NAV_ITEMS.find((item) => item.key === view)?.label ?? "Overview";
 
@@ -150,14 +180,30 @@ export default function App() {
               categories={categories}
               notify={notify}
               onNavigate={setView}
+              syncRevision={syncRevision}
             />
           ) : null}
           {view === "accounts" ? (
-            <AccountsView notify={notify} onAccountsChanged={() => void loadCatalog()} />
+            <AccountsView
+              notify={notify}
+              onAccountsChanged={() => void loadCatalog()}
+              syncRevision={syncRevision}
+            />
           ) : null}
-          {view === "budgets" ? <BudgetsView categories={categories} notify={notify} /> : null}
+          {view === "budgets" ? (
+            <BudgetsView
+              categories={categories}
+              notify={notify}
+              syncRevision={syncRevision}
+            />
+          ) : null}
           {view === "transactions" ? (
-            <TransactionsView accounts={accounts} categories={categories} notify={notify} />
+            <TransactionsView
+              accounts={accounts}
+              categories={categories}
+              notify={notify}
+              syncRevision={syncRevision}
+            />
           ) : null}
           {view === "sync" ? <SyncView notify={notify} /> : null}
         </main>

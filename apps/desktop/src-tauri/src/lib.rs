@@ -107,7 +107,9 @@ pub fn run() {
                     generation: 0,
                 }),
                 peers: Mutex::new(BTreeMap::new()),
+                app_handle: std::sync::OnceLock::new(),
             });
+            let _ = state.app_handle.set(app.handle().clone());
             app.manage(state.clone());
 
             if let Err(error) = sync_server::start_listener(&state, bind) {
@@ -139,7 +141,8 @@ pub fn run() {
             commands::reveal_pairing_secret,
             commands::set_pairing_secret,
             commands::rotate_pairing_secret,
-            commands::list_sync_peers
+            commands::list_sync_peers,
+            commands::get_media_blob
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project Pita desktop");

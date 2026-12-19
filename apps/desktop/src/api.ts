@@ -356,3 +356,14 @@ export function rotatePairingSecret(): Promise<string> {
 export function listSyncPeers(): Promise<PeerActivityView[]> {
   return invoke("list_sync_peers");
 }
+
+export interface MediaBlob {
+  sha256: string;
+  mimeType: string;
+  byteSize: number;
+  base64: string;
+}
+
+export function getMediaBlob(sha256: string): Promise<MediaBlob> {
+  return invoke("get_media_blob", { sha256 });
+}

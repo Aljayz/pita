@@ -230,10 +230,12 @@ export function TransactionsView({
   accounts,
   categories,
   notify,
+  syncRevision = 0,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
+  syncRevision?: number;
 }) {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -334,6 +336,13 @@ export function TransactionsView({
   useEffect(() => {
     void loadFirstPage();
   }, [loadFirstPage]);
+
+  const lastSyncRevisionRef = useRef(syncRevision);
+  useEffect(() => {
+    if (syncRevision === lastSyncRevisionRef.current) return;
+    lastSyncRevisionRef.current = syncRevision;
+    void reloadPreserving();
+  }, [syncRevision, reloadPreserving]);
 
   useEffect(() => {
     const node = scrollRef.current;

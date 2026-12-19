@@ -14,9 +14,11 @@ import {
 export function AccountsView({
   notify,
   onAccountsChanged,
+  syncRevision = 0,
 }: {
   notify: (kind: "ok" | "error", message: string) => void;
   onAccountsChanged: () => void;
+  syncRevision?: number;
 }) {
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,7 +38,7 @@ export function AccountsView({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, syncRevision]);
 
   const summary = useMemo(() => {
     let baseTotal = 0;

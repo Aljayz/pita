@@ -17,6 +17,7 @@ import {
 import { getPitaDatabase } from "../db/startup";
 import { createExpoLocalMutationSession } from "../db/mutations";
 import { getOrCreateDeviceId } from "../lib/device-id";
+import { triggerLiveSync } from "../sync/live-sync";
 import { getMobileHlcClock } from "./clock";
 import type { PreparedReceipt } from "./receipts";
 import type { NewAccountInput, TransactionDraftKind, TransactionSplitInput, TransactionStatus } from "./types";
@@ -249,7 +250,7 @@ export async function createTransaction(input: TransactionInput): Promise<Transa
   });
   validateSplitItems(items, input.amountMinor, id);
 
-  return ctx.session.transaction(async () => {
+  const result = await ctx.session.transaction(async () => {
     const record = await insertLocalRow(ctx.session, ctx.clock, "transactions", {
       id,
       account_id: input.accountId,
@@ -291,6 +292,8 @@ export async function createTransaction(input: TransactionInput): Promise<Transa
 
     return { id, hlc: record.hlc, changedColumns: [...record.columns] };
   });
+  triggerLiveSync();
+  return result;
 }
 
 /**
@@ -380,7 +383,7 @@ export async function updateTransaction(
     }
   }
 
-  return ctx.session.transaction(async () => {
+  const result = await ctx.session.transaction(async () => {
     let hlc = existing.updated_hlc;
     let changedColumns: string[] = [];
     if (Object.keys(changes).length > 0) {
@@ -393,12 +396,15 @@ export async function updateTransaction(
     }
     return { id, hlc, changedColumns };
   });
+  triggerLiveSync();
+  return result;
 }
 
 /** Soft delete: sets deleted_at and appends its deletion HLC delta. */
 export async function softDeleteTransaction(id: string): Promise<TransactionMutationResult> {
   const ctx = await getLocalWriteContext();
   const record = await deleteLocalRow(ctx.session, ctx.clock, "transactions", id, Date.now());
+  triggerLiveSync();
   return { id, hlc: record.hlc, changedColumns: [...record.columns] };
 }
 
@@ -456,7 +462,7 @@ export async function createAccount(input: NewAccountInput): Promise<AccountMuta
     throw new Error(`${issue?.message ?? "Invalid account."}${where}`);
   }
 
-  return ctx.session.transaction(async () => {
+  const result = await ctx.session.transaction(async () => {
     await insertLocalRow(ctx.session, ctx.clock, "institutions", {
       id: institutionId,
       name: institutionName,
@@ -486,4 +492,6 @@ export async function createAccount(input: NewAccountInput): Promise<AccountMuta
     });
     return { institutionId, accountId, hlc: accountRecord.hlc };
   });
+  triggerLiveSync();
+  return result;
 }

@@ -64,11 +64,13 @@ export function OverviewView({
   categories,
   notify,
   onNavigate,
+  syncRevision = 0,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
   onNavigate: (view: ViewKey) => void;
+  syncRevision?: number;
 }) {
   const [data, setData] = useState<OverviewPayload | null>(null);
   const [bills, setBills] = useState<RecurringBillView[]>([]);
@@ -97,7 +99,7 @@ export function OverviewView({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, syncRevision]);
 
   const stats = useMemo(() => {
     if (!data) {

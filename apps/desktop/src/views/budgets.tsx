@@ -144,9 +144,11 @@ function EnvelopeRow({
 export function BudgetsView({
   categories,
   notify,
+  syncRevision = 0,
 }: {
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
+  syncRevision?: number;
 }) {
   const month = useMemo(() => monthWindow(), []);
   const [budgets, setBudgets] = useState<BudgetView[]>([]);
@@ -168,7 +170,7 @@ export function BudgetsView({
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, syncRevision]);
 
   const summary = useMemo(() => {
     let envelopes = 0;

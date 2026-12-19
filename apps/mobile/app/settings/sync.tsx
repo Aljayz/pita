@@ -37,7 +37,6 @@ import Animated, {
 } from "react-native-reanimated";
 import type { SyncMode } from "@pita/sync-core";
 import { BottomNav } from "../../src/components/bottom-nav";
-import { getPitaDatabase } from "../../src/db/startup";
 import { countLocalChanges, listSyncCursors } from "../../src/domain/queries";
 import type { SyncCursorView } from "../../src/domain/types";
 import { getOrCreateDeviceId } from "../../src/lib/device-id";
@@ -57,8 +56,12 @@ import {
 } from "../../src/lib/secure-store";
 import { testSupabaseConnection } from "../../src/lib/supabase";
 import { createDesktopP2PClient } from "../../src/sync/p2p-client";
-import { createMobileSupabaseRelay } from "../../src/sync/cloud-relay";
-import { createMobileSyncEngine } from "../../src/sync/sync-engine";
+import {
+  getLiveSyncSnapshot,
+  runLiveP2PSync,
+  subscribeLiveSync,
+  triggerLiveSync,
+} from "../../src/sync/live-sync";
 
 const SYNC_MODES: Array<{ value: SyncMode; label: string; description: string }> = [
   { value: "local_only", label: "Local only", description: "No network sync. Data stays on this device." },
@@ -213,6 +216,14 @@ export default function SyncSettingsScreen() {
     }, [refreshLocalState]),
   );
 
+  useEffect(() => {
+    return subscribeLiveSync(() => {
+      if (getLiveSyncSnapshot().status === "success") {
+        refreshLocalState();
+      }
+    });
+  }, [refreshLocalState]);
+
   const applyMode = (next: SyncMode) => {
     setMode(next);
     setSyncMode(next);
@@ -299,10 +310,6 @@ export default function SyncSettingsScreen() {
       if (activeMode === "local_only") {
         throw new Error("Sync mode is Local only. Choose Desktop P2P or P2P + Cloud to sync.");
       }
-      const id = await getOrCreateDeviceId();
-      const engine = createMobileSyncEngine({ database: getPitaDatabase(), deviceId: id });
-      const parts: string[] = [];
-
       const url = normalizeDesktopUrl();
       const secret = pairingSecret.trim();
       if (!isValidPairingSecret(secret)) {
@@ -310,32 +317,39 @@ export default function SyncSettingsScreen() {
       }
       setDesktopSyncUrl(url);
       await setPairingSecret(secret);
-      const client = createDesktopP2PClient({
-        baseUrl: url,
-        localDeviceId: id,
+      const result = await runLiveP2PSync({
+        manual: true,
+        mode: activeMode,
+        desktopUrl: url,
         pairingSecret: secret,
       });
-      const desktopCycle = await engine.syncWithPeer(client.peerKey, client);
-      parts.push(
-        `Desktop pulled ${desktopCycle.pull.received} and pushed ${desktopCycle.push.pushedChanges} deltas`,
-      );
-
-      if (activeMode === "tailscale_plus_cloud") {
-        const credentials = await loadSupabaseCredentials();
-        if (!credentials) {
-          throw new Error("Desktop sync finished, but no Supabase credentials are saved.");
-        }
-        const relay = createMobileSupabaseRelay({
-          projectUrl: credentials.projectUrl,
-          publishableKey: credentials.publishableKey,
-          userAccessToken: credentials.userAccessToken ?? null,
-        });
-        const cloudCycle = await engine.syncWithPeer(relay.peerKey, relay);
+      if (!result) {
+        throw new Error("Sync did not run. Check the desktop peer settings.");
+      }
+      const parts: string[] = [
+        `Desktop pulled ${result.desktop.pullReceived} and pushed ${result.desktop.pushedChanges} deltas`,
+      ];
+      if (result.desktop.mediaUploaded > 0) {
         parts.push(
-          `Cloud pulled ${cloudCycle.pull.received} and pushed ${cloudCycle.push.pushedChanges} deltas`,
+          `uploaded ${result.desktop.mediaUploaded} receipt ${
+            result.desktop.mediaUploaded === 1 ? "photo" : "photos"
+          }`,
+        );
+      } else if (result.desktop.mediaAlreadyPresent > 0) {
+        parts.push(
+          `${result.desktop.mediaAlreadyPresent} receipt ${
+            result.desktop.mediaAlreadyPresent === 1 ? "photo" : "photos"
+          } already on desktop`,
         );
       }
-
+      if (result.desktop.mediaErrors.length > 0) {
+        parts.push(`media warning: ${result.desktop.mediaErrors[0]}`);
+      }
+      if (result.cloud) {
+        parts.push(
+          `Cloud pulled ${result.cloud.pullReceived} and pushed ${result.cloud.pushedChanges} deltas`,
+        );
+      }
       setFeedback(parts.join(" · "));
     } catch (syncError) {
       setError(syncError instanceof Error ? syncError.message : String(syncError));
@@ -412,6 +426,7 @@ export default function SyncSettingsScreen() {
         `HMAC verified · desktop ${desktopDeviceId ?? "peer"} · ${latencyMs} ms`,
       );
       setFeedback(`Paired from desktop QR and verified HMAC in ${elapsedMs} ms.`);
+      triggerLiveSync();
     } catch (pairError) {
       const message = pairError instanceof Error ? pairError.message : String(pairError);
       setPeerState("offline");

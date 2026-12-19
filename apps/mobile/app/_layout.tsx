@@ -3,6 +3,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { initializePitaDatabase } from "../src/db/startup";
+import { startLiveSyncLoop } from "../src/sync/live-sync";
 import "../global.css";
 
 type BootState =
@@ -34,6 +35,11 @@ export default function RootLayout() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (boot.status !== "ready") return;
+    return startLiveSyncLoop(1500);
+  }, [boot.status]);
 
   if (boot.status === "loading") {
     return (
