@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { copy } from "@pita/ui-tokens";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
@@ -9,7 +10,7 @@ import "../global.css";
 type BootState =
   | { status: "loading" }
   | { status: "ready" }
-  | { status: "error"; message: string };
+  | { status: "error" };
 
 export default function RootLayout() {
   const [boot, setBoot] = useState<BootState>({ status: "loading" });
@@ -25,10 +26,7 @@ export default function RootLayout() {
       .catch((error: unknown) => {
         console.error("[Pita] database boot failed:", error);
         if (!cancelled) {
-          setBoot({
-            status: "error",
-            message: error instanceof Error ? error.message : String(error),
-          });
+          setBoot({ status: "error" });
         }
       });
     return () => {
@@ -53,7 +51,7 @@ export default function RootLayout() {
         }}
       >
         <ActivityIndicator color="#0E6B4E" />
-        <Text style={{ color: "#14201B" }}>Opening encrypted database...</Text>
+        <Text style={{ color: "#14201B" }}>{copy.protection.openingLedger}</Text>
       </View>
     );
   }
@@ -70,12 +68,9 @@ export default function RootLayout() {
         }}
       >
         <Text style={{ fontSize: 20, fontWeight: "600", color: "#14201B" }}>
-          Cannot open encrypted database
+          {copy.protection.cannotOpenTitle}
         </Text>
-        <Text selectable style={{ color: "#14201B" }}>
-          {boot.message}
-        </Text>
-        <Text style={{ color: "#5B6B63" }}>Pita refuses to run without SQLCipher.</Text>
+        <Text style={{ color: "#14201B" }}>{copy.protection.cannotOpenBody}</Text>
       </View>
     );
   }

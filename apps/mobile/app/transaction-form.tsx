@@ -23,6 +23,7 @@ import {
   View,
 } from "react-native";
 import { formatMinor, minorToMajorString } from "@pita/shared-schema/currency";
+import { copy, plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
 import {
   formatLocalDateInput,
@@ -39,7 +40,6 @@ import type {
   TransactionDraftKind,
   TransactionSplitInput,
 } from "../src/domain/types";
-import { formatShortHash } from "../src/lib/format";
 
 interface SplitDraft {
   key: string;
@@ -154,7 +154,7 @@ export default function TransactionFormScreen() {
         setCategories(nextCategories);
         setAccountId((current) => current || nextAccounts[0]?.id || "");
       } catch (focusError) {
-        setError(focusError instanceof Error ? focusError.message : String(focusError));
+        setError(plainError(focusError, "Could not load accounts and categories. Try again."));
       }
     }, []),
   );
@@ -190,7 +190,7 @@ export default function TransactionFormScreen() {
     }
   } catch {
     parsedAmountMinor = null;
-    amountPreview = "Invalid amount";
+    amountPreview = "Enter an amount like 1250.50";
   }
 
   let splitParsedTotal = 0;
@@ -261,7 +261,7 @@ export default function TransactionFormScreen() {
       setReceipt(prepared);
       setCameraOpen(false);
     } catch (captureError) {
-      setError(captureError instanceof Error ? captureError.message : String(captureError));
+      setError(plainError(captureError, "Could not save the receipt photo. Try again."));
     } finally {
       setCapturing(false);
     }
@@ -339,7 +339,7 @@ export default function TransactionFormScreen() {
       }
       router.back();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : String(saveError));
+      setError(plainError(saveError, "Could not save the transaction. Check the details and try again."));
     } finally {
       setSaving(false);
     }
@@ -351,7 +351,7 @@ export default function TransactionFormScreen() {
         <CircleAlert size={24} color="#B23A2B" />
         <Text className="text-base font-semibold text-ink">Transaction not found</Text>
         <Text className="text-center text-sm text-muted">
-          It may have been deleted on this device or on a synced peer.
+          It may have been deleted on this device or on your other device.
         </Text>
         <Pressable
           onPress={() => router.back()}
@@ -446,8 +446,8 @@ export default function TransactionFormScreen() {
                 }`}
               >
                 {amountText.length === 0
-                  ? "Stored as integer minor units. Example: 42.50 → 4250."
-                  : `Stored as ${parsedAmountMinor ?? "—"} minor units · ${amountPreview}`}
+                  ? "Enter an amount, for example 42.50."
+                  : amountPreview}
               </Text>
             </View>
 
@@ -569,8 +569,8 @@ export default function TransactionFormScreen() {
                     {initialDetail.items.length === 1 ? "item" : "items"} recorded
                   </Text>
                   <Text className="mt-1 text-xs text-muted">
-                    Splits stay as recorded. Editing amount or category below creates only
-                    field-level sync deltas for the fields you change.
+                    Splits stay as recorded. Editing the amount or category saves only those
+                    changes.
                   </Text>
                 </View>
               ) : null
@@ -685,7 +685,7 @@ export default function TransactionFormScreen() {
                   <View className="flex-row items-center gap-2 rounded-lg bg-info-soft px-3 py-2">
                     <Camera size={14} color="#1F5F86" />
                     <Text selectable className="flex-1 text-xs text-info">
-                      Receipt linked · SHA-256 {formatShortHash(existingReceiptSha, 16)}
+                      Receipt attached
                     </Text>
                   </View>
                 ) : null}
@@ -700,8 +700,7 @@ export default function TransactionFormScreen() {
                     />
                     <View className="flex-row items-center justify-between gap-2">
                       <Text selectable className="flex-1 text-xs text-muted">
-                        Queued in local CAS · {formatShortHash(receipt.sha256, 16)} ·{" "}
-                        {receipt.byteSize} bytes
+                        Photo ready · {Math.max(1, Math.round(receipt.byteSize / 1024))} KB
                       </Text>
                       <Pressable
                         accessibilityLabel="Remove pending receipt"
@@ -732,7 +731,7 @@ export default function TransactionFormScreen() {
                           <Check size={16} color="#FFFFFF" />
                         )}
                         <Text className="text-sm font-semibold text-accent-foreground">
-                          {capturing ? "Hashing photo…" : "Capture receipt"}
+                          {capturing ? "Saving photo…" : "Capture receipt"}
                         </Text>
                       </Pressable>
                       <Pressable
@@ -756,8 +755,8 @@ export default function TransactionFormScreen() {
                   </Pressable>
                 )}
                 <Text className="text-xs leading-4 text-muted">
-                  Pita hashes the photo with SHA-256 on this device before storing it in the
-                  content-addressed media cache. Only the hash is linked to the transaction.
+                  Pita stores receipt photos on this device and attaches them to the
+                  transaction. Photos sync to your desktop when you sync.
                 </Text>
               </View>
             </View>
