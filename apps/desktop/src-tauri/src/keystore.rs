@@ -6,6 +6,7 @@ use crate::derive_stronghold_key;
 
 const VAULT_CLIENT_ID: &[u8] = b"pita-database";
 const MASTER_KEY_RECORD: &[u8] = b"sqlcipher-master-key-hex";
+const PAIRING_SECRET_RECORD: &[u8] = b"sync-pairing-secret";
 const VAULT_FILE_NAME: &str = "pita-vault.hold";
 
 fn is_valid_key_hex(key_hex: &str) -> bool {
@@ -32,6 +33,20 @@ fn vault_password(device_id: &str) -> String {
 fn generate_master_key_hex() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|error| format!("failed to generate master key: {error}"))?;
+    Ok(hex::encode(bytes))
+}
+
+pub fn is_valid_pairing_secret(secret: &str) -> bool {
+    (16..=256).contains(&secret.len())
+        && secret
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && !byte.is_ascii_whitespace())
+}
+
+pub fn generate_pairing_secret() -> Result<String, String> {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| format!("failed to generate pairing secret: {error}"))?;
     Ok(hex::encode(bytes))
 }
 
@@ -81,4 +96,83 @@ pub fn provision_master_key(data_dir: &Path, device_id: &str) -> Result<String, 
         .save()
         .map_err(|error| format!("failed to save Stronghold vault: {error}"))?;
     Ok(key_hex)
+}
+
+/// Read the desktop P2P pairing secret from the Stronghold vault, if present.
+pub fn get_pairing_secret(data_dir: &Path, device_id: &str) -> Result<Option<String>, String> {
+    let vault_path = data_dir.join(VAULT_FILE_NAME);
+    let vault_key = derive_stronghold_key(&vault_password(device_id));
+    let stronghold = Stronghold::new(&vault_path, vault_key)
+        .map_err(|error| format!("failed to open Stronghold vault: {error}"))?;
+    let client = match stronghold.load_client(VAULT_CLIENT_ID) {
+        Ok(client) => client,
+        Err(_) => return Ok(None),
+    };
+    let store = client.store();
+    let Some(bytes) = store
+        .get(PAIRING_SECRET_RECORD)
+        .map_err(|error| format!("failed to read Stronghold record: {error}"))?
+    else {
+        return Ok(None);
+    };
+    let secret = String::from_utf8(bytes)
+        .map_err(|_| "stored pairing secret is not valid UTF-8".to_string())?;
+    if !is_valid_pairing_secret(&secret) {
+        return Err("stored pairing secret is invalid".to_string());
+    }
+    Ok(Some(secret))
+}
+
+/// Store the desktop P2P pairing secret in the encrypted Stronghold vault.
+pub fn set_pairing_secret(data_dir: &Path, device_id: &str, secret: &str) -> Result<(), String> {
+    if !is_valid_pairing_secret(secret) {
+        return Err(
+            "Pairing secret must be 16 to 256 printable characters with no spaces.".to_string(),
+        );
+    }
+    let vault_path = data_dir.join(VAULT_FILE_NAME);
+    let vault_key = derive_stronghold_key(&vault_password(device_id));
+    let stronghold = Stronghold::new(&vault_path, vault_key)
+        .map_err(|error| format!("failed to open Stronghold vault: {error}"))?;
+    let client = match stronghold.load_client(VAULT_CLIENT_ID) {
+        Ok(client) => client,
+        Err(_) => stronghold
+            .create_client(VAULT_CLIENT_ID)
+            .map_err(|error| format!("failed to create Stronghold client: {error}"))?,
+    };
+    client
+        .store()
+        .insert(
+            PAIRING_SECRET_RECORD.to_vec(),
+            secret.as_bytes().to_vec(),
+            None,
+        )
+        .map_err(|error| format!("failed to store pairing secret: {error}"))?;
+    stronghold
+        .save()
+        .map_err(|error| format!("failed to save Stronghold vault: {error}"))?;
+    Ok(())
+}
+
+/// Resolve the active pairing secret on startup. A valid PITA_SYNC_SECRET
+/// environment override wins; otherwise load from Stronghold or generate one.
+pub fn provision_pairing_secret(
+    data_dir: &Path,
+    device_id: &str,
+    env_secret: Option<&str>,
+) -> Result<Option<String>, String> {
+    if let Some(secret) = env_secret {
+        if is_valid_pairing_secret(secret) {
+            return Ok(Some(secret.to_string()));
+        }
+        return Err(
+            "PITA_SYNC_SECRET must be 16 to 256 printable characters with no spaces".to_string(),
+        );
+    }
+    if let Some(stored) = get_pairing_secret(data_dir, device_id)? {
+        return Ok(Some(stored));
+    }
+    let generated = generate_pairing_secret()?;
+    set_pairing_secret(data_dir, device_id, &generated)?;
+    Ok(Some(generated))
 }

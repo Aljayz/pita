@@ -17,6 +17,10 @@ const DDL = readFileSync(
   new URL("../../shared-schema/migrations/0000_initial.sql", import.meta.url),
   "utf8",
 );
+const DDL_V2 = readFileSync(
+  new URL("../../shared-schema/migrations/0001_transaction_tags.sql", import.meta.url),
+  "utf8",
+);
 
 const NOW = 1_766_148_000_000;
 
@@ -120,6 +124,7 @@ function createDevice(
   const db = new SQL.Database();
   db.run("PRAGMA foreign_keys = ON;");
   db.run(DDL);
+  db.run(DDL_V2);
   let currentNow = options.startNow ?? NOW;
   const clock = new HlcClock({ deviceId, now: () => currentNow });
   const store = createSyncEngineStore(createSqlSession(db));

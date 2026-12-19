@@ -1,5 +1,6 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
@@ -15,6 +16,7 @@ use hmac::{Hmac, Mac};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::oneshot;
 use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::db;
@@ -25,13 +27,53 @@ pub const MAX_PULL_LIMIT: u32 = 1000;
 pub const MAX_TIMESTAMP_DRIFT_SECS: u64 = 120;
 pub const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 
+pub struct ListenerControl {
+    pub bind: String,
+    pub bound_addr: Option<String>,
+    pub running: bool,
+    pub status: String,
+    pub error: Option<String>,
+    pub shutdown: Option<oneshot::Sender<()>>,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListenerStatus {
+    pub running: bool,
+    pub bind: String,
+    pub bound_addr: Option<String>,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PeerActivity {
+    pub device_id: String,
+    pub last_seen_at: u64,
+    pub last_endpoint: String,
+    pub request_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerActivityView {
+    pub device_id: String,
+    pub last_seen_at: u64,
+    pub last_endpoint: String,
+    pub request_count: u64,
+}
+
 pub struct AppState {
     pub device_id: String,
     pub app_version: String,
     pub schema_version: u32,
     pub db: Mutex<Option<Connection>>,
-    pub sync_secret: Option<String>,
+    pub sync_secret: RwLock<Option<String>>,
     pub media_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub listener: Mutex<ListenerControl>,
+    pub peers: Mutex<BTreeMap<String, PeerActivity>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,13 +146,7 @@ fn error_response(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// Start the embedded Axum listener (bound to localhost by default, or to the
-/// desktop's Tailscale address via PITA_TAILSCALE_BIND).
-pub async fn serve(bind: String, state: Arc<AppState>) -> Result<(), String> {
-    let listener = tokio::net::TcpListener::bind(&bind)
-        .await
-        .map_err(|error| format!("failed to bind {bind}: {error}"))?;
-
+fn build_router(state: Arc<AppState>) -> Router {
     let protected = Router::new()
         .route("/v1/sync/pull", post(pull))
         .route("/v1/sync/push", post(push))
@@ -127,14 +163,163 @@ pub async fn serve(bind: String, state: Arc<AppState>) -> Result<(), String> {
         .layer(middleware::from_fn_with_state(state.clone(), require_hmac))
         .layer(RequestBodyLimitLayer::new(MAX_MEDIA_BYTES));
 
-    let app = Router::new()
+    Router::new()
         .route("/v1/health", get(health))
         .merge(protected)
-        .with_state(state);
+        .with_state(state)
+}
 
+fn status_from_control(control: &ListenerControl) -> ListenerStatus {
+    ListenerStatus {
+        running: control.running,
+        bind: control.bind.clone(),
+        bound_addr: control.bound_addr.clone(),
+        status: control.status.clone(),
+        error: control.error.clone(),
+    }
+}
+
+pub fn listener_status(state: &AppState) -> Result<ListenerStatus, String> {
+    let control = state
+        .listener
+        .lock()
+        .map_err(|_| "listener lock poisoned".to_string())?;
+    Ok(status_from_control(&control))
+}
+
+fn validate_bind(bind: &str) -> Result<(), String> {
+    let Some((host, port)) = bind.rsplit_once(':') else {
+        return Err("Bind address must look like host:port, e.g. 127.0.0.1:47821.".to_string());
+    };
+    if host.trim().is_empty() {
+        return Err("Bind address needs a host, e.g. 127.0.0.1 or a Tailscale IP.".to_string());
+    }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| "Bind address needs a numeric port between 1 and 65535.".to_string())?;
+    if port == 0 {
+        return Err("Bind port must be between 1 and 65535.".to_string());
+    }
+    Ok(())
+}
+
+/// Start the embedded Axum listener on the requested host:port. The listener
+/// can be stopped and restarted without restarting the desktop app.
+pub fn start_listener(state: &Arc<AppState>, bind: String) -> Result<ListenerStatus, String> {
+    let bind = bind.trim().to_string();
+    validate_bind(&bind)?;
+    let has_secret = state
+        .sync_secret
+        .read()
+        .map(|guard| guard.is_some())
+        .unwrap_or(false);
+    if !has_secret {
+        return Err("Set a pairing secret before starting the sync listener.".to_string());
+    }
+
+    let mut control = state
+        .listener
+        .lock()
+        .map_err(|_| "listener lock poisoned".to_string())?;
+    if control.running {
+        return Err("Sync listener is already running.".to_string());
+    }
+    control.generation = control.generation.wrapping_add(1);
+    let generation = control.generation;
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    control.running = true;
+    control.bind = bind.clone();
+    control.bound_addr = None;
+    control.status = "starting".to_string();
+    control.error = None;
+    control.shutdown = Some(shutdown_tx);
+    let status = status_from_control(&control);
+    drop(control);
+
+    let state_clone = Arc::clone(state);
+    tauri::async_runtime::spawn(async move {
+        let result = run_listener(bind, Arc::clone(&state_clone), generation, shutdown_rx).await;
+        if let Ok(mut control) = state_clone.listener.lock() {
+            if control.generation != generation {
+                return;
+            }
+            control.running = false;
+            control.shutdown = None;
+            control.bound_addr = None;
+            if let Err(error) = result {
+                control.status = "error".to_string();
+                control.error = Some(error);
+            } else if control.status != "error" {
+                control.status = "stopped".to_string();
+            }
+        }
+    });
+    Ok(status)
+}
+
+pub fn stop_listener(state: &Arc<AppState>) -> Result<ListenerStatus, String> {
+    let mut control = state
+        .listener
+        .lock()
+        .map_err(|_| "listener lock poisoned".to_string())?;
+    control.generation = control.generation.wrapping_add(1);
+    if let Some(sender) = control.shutdown.take() {
+        let _ = sender.send(());
+    }
+    control.running = false;
+    control.bound_addr = None;
+    control.status = "stopped".to_string();
+    control.error = None;
+    Ok(status_from_control(&control))
+}
+
+async fn run_listener(
+    bind: String,
+    state: Arc<AppState>,
+    generation: u64,
+    mut shutdown: oneshot::Receiver<()>,
+) -> Result<(), String> {
+    let bind_result = tokio::select! {
+        biased;
+        _ = &mut shutdown => return Ok(()),
+        result = tokio::net::TcpListener::bind(&bind) => result,
+    };
+    let listener = bind_result.map_err(|error| format!("failed to bind {bind}: {error}"))?;
+    let local_addr = listener.local_addr().map(|addr| addr.to_string()).ok();
+    if let Ok(mut control) = state.listener.lock() {
+        if control.generation != generation {
+            return Ok(());
+        }
+        control.bound_addr = local_addr;
+        control.status = "running".to_string();
+    }
+    let app = build_router(state);
     axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = shutdown.await;
+        })
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("listener error: {error}"))
+}
+
+pub fn peer_views(state: &AppState) -> Vec<PeerActivityView> {
+    let mut peers: Vec<PeerActivityView> = state
+        .peers
+        .lock()
+        .map(|guard| {
+            guard
+                .values()
+                .map(|peer| PeerActivityView {
+                    device_id: peer.device_id.clone(),
+                    last_seen_at: peer.last_seen_at,
+                    last_endpoint: peer.last_endpoint.clone(),
+                    request_count: peer.request_count,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    peers.sort_by(|left, right| right.last_seen_at.cmp(&left.last_seen_at));
+    peers
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> Json<SyncHealthResponse> {
@@ -164,7 +349,12 @@ async fn require_hmac(
     request: Request<Body>,
     next: Next,
 ) -> Result<Response, Response> {
-    let Some(secret) = state.sync_secret.as_deref() else {
+    let Some(secret) = state
+        .sync_secret
+        .read()
+        .ok()
+        .and_then(|guard| guard.clone())
+    else {
         return Err(error_response(
             StatusCode::UNAUTHORIZED,
             "pairing secret is not configured on this device",
@@ -182,6 +372,7 @@ async fn require_hmac(
             "missing X-Device-Id, X-Timestamp or X-Signature header",
         ));
     };
+    let peer_device_id = device_id.to_string();
 
     let Ok(timestamp_secs) = timestamp.parse::<u64>() else {
         return Err(error_response(
@@ -212,6 +403,25 @@ async fn require_hmac(
     mac.update(format!("{device_id}\n{timestamp}").as_bytes());
     if mac.verify_slice(&expected_signature).is_err() {
         return Err(error_response(StatusCode::UNAUTHORIZED, "invalid signature"));
+    }
+
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let endpoint = format!("{} {}", request.method(), request.uri().path());
+    if let Ok(mut peers) = state.peers.lock() {
+        let entry = peers
+            .entry(peer_device_id.clone())
+            .or_insert_with(|| PeerActivity {
+                device_id: peer_device_id,
+                last_seen_at: 0,
+                last_endpoint: String::new(),
+                request_count: 0,
+            });
+        entry.last_seen_at = now_ms;
+        entry.last_endpoint = endpoint;
+        entry.request_count += 1;
     }
 
     Ok(next.run(request).await)
@@ -372,42 +582,114 @@ async fn get_media(
         .into_response())
 }
 
-async fn put_media(
-    State(state): State<Arc<AppState>>,
-    AxumPath(sha256): AxumPath<String>,
-    body: Bytes,
-) -> Result<StatusCode, Response> {
-    if !is_valid_sha256(&sha256) {
-        return Err(error_response(StatusCode::BAD_REQUEST, "invalid sha256"));
-    }
-    if body.len() > MAX_MEDIA_BYTES {
-        return Err(error_response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "media exceeds size limit",
-        ));
-    }
-    let digest = hex::encode(Sha256::digest(&body));
-    if digest != sha256 {
-        return Err(error_response(
-            StatusCode::BAD_REQUEST,
-            "sha256 mismatch: bytes do not match the path digest",
-        ));
+    async fn put_media(
+        State(state): State<Arc<AppState>>,
+        AxumPath(sha256): AxumPath<String>,
+        body: Bytes,
+    ) -> Result<StatusCode, Response> {
+        if !is_valid_sha256(&sha256) {
+            return Err(error_response(StatusCode::BAD_REQUEST, "invalid sha256"));
+        }
+        if body.len() > MAX_MEDIA_BYTES {
+            return Err(error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "media exceeds size limit",
+            ));
+        }
+        let digest = hex::encode(Sha256::digest(&body));
+        if digest != sha256 {
+            return Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "sha256 mismatch: bytes do not match the path digest",
+            ));
+        }
+
+        let path = media_path(&state, &sha256);
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| {
+                    error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+                })?;
+        }
+        let temp_path = path.with_extension(format!("{}.tmp", std::process::id()));
+        tokio::fs::write(&temp_path, &body)
+            .await
+            .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        tokio::fs::rename(&temp_path, &path)
+            .await
+            .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+        Ok(StatusCode::CREATED)
     }
 
-    let path = media_path(&state, &sha256);
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|error| {
-                error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-            })?;
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn test_state() -> Arc<AppState> {
+            Arc::new(AppState {
+                device_id: "desktop-test".to_string(),
+                app_version: "0.1.0".to_string(),
+                schema_version: db::SCHEMA_VERSION,
+                db: Mutex::new(None),
+                sync_secret: RwLock::new(Some("test-pairing-secret-1234".to_string())),
+                media_dir: std::env::temp_dir().join("pita-test-media"),
+                data_dir: std::env::temp_dir().join("pita-test-data"),
+                listener: Mutex::new(ListenerControl {
+                    bind: String::new(),
+                    bound_addr: None,
+                    running: false,
+                    status: "stopped".to_string(),
+                    error: None,
+                    shutdown: None,
+                    generation: 0,
+                }),
+                peers: Mutex::new(BTreeMap::new()),
+            })
+        }
+
+        fn free_local_port() -> u16 {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("probe bind");
+            probe.local_addr().expect("probe addr").port()
+        }
+
+        fn wait_for_status(state: &Arc<AppState>, predicate: impl Fn(&ListenerStatus) -> bool) -> ListenerStatus {
+            for _ in 0..100 {
+                let status = listener_status(state).expect("listener status");
+                if predicate(&status) {
+                    return status;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            listener_status(state).expect("listener status")
+        }
+
+        #[test]
+        fn listener_can_start_stop_and_restart_on_a_new_port() {
+            let state = test_state();
+            let first_port = free_local_port();
+            start_listener(&state, format!("127.0.0.1:{first_port}")).expect("start listener");
+            let running = wait_for_status(&state, |status| status.status == "running");
+            assert!(running.running);
+            assert_eq!(
+                running.bound_addr.as_deref(),
+                Some(format!("127.0.0.1:{first_port}").as_str())
+            );
+
+            let stopped = stop_listener(&state).expect("stop listener");
+            assert!(!stopped.running);
+            assert_eq!(stopped.status, "stopped");
+
+            let second_port = free_local_port();
+            start_listener(&state, format!("127.0.0.1:{second_port}")).expect("restart listener");
+            let restarted = wait_for_status(&state, |status| status.status == "running");
+            assert!(restarted.running);
+            assert_eq!(
+                restarted.bound_addr.as_deref(),
+                Some(format!("127.0.0.1:{second_port}").as_str())
+            );
+            stop_listener(&state).expect("final stop");
+            let final_status = wait_for_status(&state, |status| !status.running);
+            assert_eq!(final_status.status, "stopped");
+        }
     }
-    let temp_path = path.with_extension(format!("{}.tmp", std::process::id()));
-    tokio::fs::write(&temp_path, &body)
-        .await
-        .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
-    tokio::fs::rename(&temp_path, &path)
-        .await
-        .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
-    Ok(StatusCode::CREATED)
-}

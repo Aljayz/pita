@@ -126,10 +126,14 @@ export interface MediaCasIngestResult {
   uploaded: boolean;
 }
 
+export type MediaHashFunction = (bytes: Uint8Array) => Promise<string>;
+
 export interface MediaCasResolverOptions {
   rootDir: string;
   localStore: MediaCasLocalStore;
   transfer?: MediaCasTransfer;
+  /** Injectable SHA-256 implementation (mobile passes expo-crypto on Hermes). */
+  hashBytes?: MediaHashFunction;
 }
 
 /**
@@ -141,11 +145,13 @@ export class MediaCasResolver {
   private readonly rootDir: string;
   private readonly localStore: MediaCasLocalStore;
   private readonly transfer?: MediaCasTransfer;
+  private readonly hashBytes: MediaHashFunction;
 
   constructor(options: MediaCasResolverOptions) {
     this.rootDir = normalizeRoot(options.rootDir);
     this.localStore = options.localStore;
     this.transfer = options.transfer;
+    this.hashBytes = options.hashBytes ?? sha256Hex;
   }
 
   /** Hash, store locally (deduplicated) and optionally upload a new binary blob. */
@@ -154,7 +160,10 @@ export class MediaCasResolver {
     mimeType: string,
     options: { upload?: boolean } = {},
   ): Promise<MediaCasIngestResult> {
-    const sha256 = await sha256Hex(bytes);
+    const sha256 = await this.hashBytes(bytes);
+    if (!isValidSha256Hex(sha256)) {
+      throw new Error("Media hash implementation returned an invalid SHA-256 digest.");
+    }
     const ext = extensionForMimeType(mimeType);
     const path = resolveMediaCasPath(this.rootDir, sha256, ext);
     const relativePath = mediaCasRelativePath(sha256, ext);
@@ -188,7 +197,7 @@ export class MediaCasResolver {
     if (!bytes) {
       throw new Error(`Media blob ${sha256} was not found on the peer or relay.`);
     }
-    const actual = await sha256Hex(bytes);
+    const actual = await this.hashBytes(bytes);
     if (actual !== sha256) {
       throw new Error(`Media hash mismatch: expected ${sha256}, got ${actual}.`);
     }

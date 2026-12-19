@@ -6,6 +6,7 @@
   html,
   body,
   #root {
+    height: 100%;
     min-height: 100%;
   }
 
@@ -15,5 +16,77 @@
     background-color: #f4f6f3;
     color: #14201b;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+
+  ::selection {
+    background: rgba(14, 107, 78, 0.18);
+  }
+
+  code,
+  kbd,
+  samp {
+    font-family: "Geist Mono", "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  input[type="checkbox"] {
+    cursor: pointer;
+  }
+}
+
+@layer utilities {
+  .amount-value,
+  .amount-input {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  .selectable {
+    user-select: text;
+  }
+}
+
+.modal-panel {
+  box-shadow:
+    0 1px 2px rgba(20, 32, 27, 0.06),
+    0 12px 24px -8px rgba(20, 32, 27, 0.16),
+    0 32px 64px -24px rgba(20, 32, 27, 0.22);
+}
+
+/* Quiet scrollbars for dense ledger panes. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(20, 32, 27, 0.22) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(20, 32, 27, 0.18);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(20, 32, 27, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 }

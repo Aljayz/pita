@@ -2,6 +2,7 @@ import type { SQLiteDatabase } from "expo-sqlite";
 import { readCipherVersion } from "@pita/shared-schema";
 import { getOrCreateSqlCipherKey } from "../lib/db-key";
 import { openPitaDatabase } from "./client";
+import { ensureDefaultCategories } from "./seed";
 
 let activeDatabase: SQLiteDatabase | null = null;
 let activeCipherVersion: string | null = null;
@@ -24,6 +25,7 @@ async function bootDatabase(): Promise<DatabaseStartupResult> {
     }
     throw new Error("SQLCipher unavailable: refusing to store unencrypted financial data.");
   }
+  await ensureDefaultCategories(database);
   activeDatabase = database;
   activeCipherVersion = cipherVersion;
   return { database, cipherVersion };

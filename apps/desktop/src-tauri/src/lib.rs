@@ -1,8 +1,11 @@
+mod commands;
 mod db;
 mod keystore;
 mod sync_server;
+mod workbench;
 
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, RwLock};
 
 use tauri::Manager;
 use tauri_plugin_stronghold::Builder as StrongholdBuilder;
@@ -74,9 +77,14 @@ pub fn run() {
             let db = db::open_encrypted(&db_path, &master_key_hex)
                 .map_err(std::io::Error::other)?;
 
-            let sync_secret = std::env::var("PITA_SYNC_SECRET")
+            let env_secret = std::env::var("PITA_SYNC_SECRET")
                 .ok()
-                .filter(|secret| secret.len() >= 16);
+                .filter(|secret| keystore::is_valid_pairing_secret(secret));
+            let pairing_secret = keystore::provision_pairing_secret(
+                &data_dir,
+                &device_id,
+                env_secret.as_deref(),
+            )?;
             let bind = std::env::var("PITA_TAILSCALE_BIND").unwrap_or_else(|_| {
                 format!("127.0.0.1:{}", sync_server::DEFAULT_SYNC_PORT)
             });
@@ -86,20 +94,53 @@ pub fn run() {
                 app_version: app.package_info().version.to_string(),
                 schema_version: db::SCHEMA_VERSION,
                 db: Mutex::new(Some(db)),
-                sync_secret,
+                sync_secret: RwLock::new(pairing_secret),
                 media_dir,
+                data_dir,
+                listener: Mutex::new(sync_server::ListenerControl {
+                    bind: bind.clone(),
+                    bound_addr: None,
+                    running: false,
+                    status: "stopped".to_string(),
+                    error: None,
+                    shutdown: None,
+                    generation: 0,
+                }),
+                peers: Mutex::new(BTreeMap::new()),
             });
             app.manage(state.clone());
 
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = sync_server::serve(bind, state).await {
-                    eprintln!("Pita sync server stopped: {error}");
-                }
-            });
+            if let Err(error) = sync_server::start_listener(&state, bind) {
+                eprintln!("Pita sync listener did not start: {error}");
+            }
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            commands::workbench_overview,
+            commands::list_accounts,
+            commands::create_account,
+            commands::list_categories,
+            commands::list_transactions,
+            commands::get_transaction_detail,
+            commands::create_transaction,
+            commands::update_transaction,
+            commands::delete_transaction,
+            commands::bulk_assign_category,
+            commands::list_budgets,
+            commands::create_budget,
+            commands::delete_budget,
+            commands::list_recurring_bills,
+            commands::create_recurring_bill,
+            commands::sync_status,
+            commands::start_sync_listener,
+            commands::stop_sync_listener,
+            commands::reveal_pairing_secret,
+            commands::set_pairing_secret,
+            commands::rotate_pairing_secret,
+            commands::list_sync_peers
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Project Pita desktop");
 }

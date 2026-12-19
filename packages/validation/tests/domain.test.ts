@@ -151,6 +151,7 @@ describe("accountSchema", () => {
 describe("transactionSchema", () => {
   it("accepts a valid expense", () => {
     expect(transactionSchema.safeParse(baseTransaction()).success).toBe(true);
+    expect(transactionSchema.safeParse(baseTransaction({ tags: "work,lunch" })).success).toBe(true);
   });
 
   it("requires categoryId on expense and income", () => {

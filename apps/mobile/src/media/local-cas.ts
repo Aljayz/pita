@@ -3,7 +3,7 @@ import type { MediaCasLocalStore } from "@pita/sync-core";
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let output = "";
   for (let i = 0; i < bytes.length; i += 3) {
     const a = bytes[i] ?? 0;
@@ -18,7 +18,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return output;
 }
 
-function base64ToBytes(input: string): Uint8Array {
+export function base64ToBytes(input: string): Uint8Array {
   const cleaned = input.replace(/[^A-Za-z0-9+/=]/g, "");
   const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0;
   const byteLength = Math.floor((cleaned.length * 3) / 4) - padding;

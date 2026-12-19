@@ -9,7 +9,7 @@ import {
 import { PITA_MIGRATIONS } from "./migrations";
 
 export const DATABASE_NAME = "pita.db";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * Open the local database with a mandatory SQLCipher check.

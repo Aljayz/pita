@@ -16,13 +16,13 @@ export default function RootLayout() {
   useEffect(() => {
     let cancelled = false;
     initializePitaDatabase()
-      .then((result) => {
+      .then(() => {
         if (!cancelled) {
-          console.log(`[Pita] SQLCipher active: PRAGMA cipher_version = ${result.cipherVersion}`);
           setBoot({ status: "ready" });
         }
       })
       .catch((error: unknown) => {
+        console.error("[Pita] database boot failed:", error);
         if (!cancelled) {
           setBoot({
             status: "error",
@@ -43,11 +43,11 @@ export default function RootLayout() {
           alignItems: "center",
           justifyContent: "center",
           gap: 12,
-          backgroundColor: "#F5F8F6",
+          backgroundColor: "#F4F6F3",
         }}
       >
-        <ActivityIndicator />
-        <Text>Opening encrypted database...</Text>
+        <ActivityIndicator color="#0E6B4E" />
+        <Text style={{ color: "#14201B" }}>Opening encrypted database...</Text>
       </View>
     );
   }
@@ -60,12 +60,16 @@ export default function RootLayout() {
           justifyContent: "center",
           gap: 8,
           padding: 24,
-          backgroundColor: "#FFF4F2",
+          backgroundColor: "#F7E5E2",
         }}
       >
-        <Text style={{ fontSize: 20, fontWeight: "600" }}>Cannot open encrypted database</Text>
-        <Text>{boot.message}</Text>
-        <Text>Pita refuses to run without SQLCipher.</Text>
+        <Text style={{ fontSize: 20, fontWeight: "600", color: "#14201B" }}>
+          Cannot open encrypted database
+        </Text>
+        <Text selectable style={{ color: "#14201B" }}>
+          {boot.message}
+        </Text>
+        <Text style={{ color: "#5B6B63" }}>Pita refuses to run without SQLCipher.</Text>
       </View>
     );
   }
@@ -73,7 +77,27 @@ export default function RootLayout() {
   return (
     <>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: "#F4F6F3" },
+          headerTintColor: "#14201B",
+          headerTitleStyle: { fontWeight: "600", fontSize: 18 },
+          headerShadowVisible: false,
+          contentStyle: { backgroundColor: "#F4F6F3" },
+        }}
+      >
+        <Stack.Screen name="index" options={{ title: "Overview" }} />
+        <Stack.Screen name="transactions" options={{ title: "Transactions" }} />
+        <Stack.Screen name="settings/sync" options={{ title: "Sync" }} />
+        <Stack.Screen
+          name="transaction-form"
+          options={{ title: "New transaction", presentation: "modal" }}
+        />
+        <Stack.Screen
+          name="account-form"
+          options={{ title: "Add account", presentation: "modal" }}
+        />
+      </Stack>
     </>
   );
 }

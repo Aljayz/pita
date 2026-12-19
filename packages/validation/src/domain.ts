@@ -132,6 +132,7 @@ export const transactionSchema = z
     merchant: optionalText(120),
     title: requiredText(1, 160),
     notes: optionalText(4000),
+    tags: optionalText(500),
     status: transactionStatusSchema.default("cleared"),
     recurringBillId: uuidV7Schema.nullable().optional(),
     updatedHlc: hlcSchema,
