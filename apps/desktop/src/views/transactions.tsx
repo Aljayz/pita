@@ -615,7 +615,7 @@ export function TransactionsView({
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
-              className="text-[11px] font-medium text-accent/80 underline-offset-2 hover:underline"
+              className="text-[11px] font-medium text-accent underline-offset-2 hover:underline"
             >
               Clear selection
             </button>
@@ -801,7 +801,7 @@ export function TransactionsView({
                       />
                       <span className="flex min-w-0 flex-wrap items-center gap-1 overflow-hidden">
                         {tags.length === 0 ? (
-                          <span className="text-[11px] text-muted/60">—</span>
+                          <span className="text-[11px] text-muted">—</span>
                         ) : (
                           <>
                             {tags.slice(0, 2).map((tag) => (
