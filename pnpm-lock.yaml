@@ -258,6 +258,9 @@ importers:
       '@supabase/supabase-js':
         specifier: 2.117.3
         version: 2.117.3
+      drizzle-orm:
+        specifier: 0.45.4
+        version: 0.45.4(@types/sql.js@1.16.1)(expo-sqlite@58.0.19(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo-router@58.1.1)(expo@58.1.4)(react-native-worklets@0.13.3(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3))(sql.js@1.17.0)
       expo:
         specifier: ~58.1.4
         version: 58.1.4(@babel/core@7.29.19(supports-color@8.1.1))(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo-router@58.1.1)(react-dom@19.3.0(react@19.3.0))(react-native-worklets@0.13.3(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
@@ -402,12 +405,18 @@ importers:
         specifier: workspace:*
         version: link:../shared-schema
     devDependencies:
+      '@types/sql.js':
+        specifier: 1.16.1
+        version: 1.16.1
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(@types/sql.js@1.16.1)(expo-sqlite@58.0.19(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@5.9.3))(sql.js@1.17.0)
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+      sql.js:
+        specifier: 1.17.0
+        version: 1.17.0
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(tsx@4.23.15))
@@ -7106,6 +7115,12 @@ snapshots:
       '@esbuild-kit/esm-loader': 2.6.5
       esbuild: 0.25.12
       tsx: 4.23.15
+
+  drizzle-orm@0.45.4(@types/sql.js@1.16.1)(expo-sqlite@58.0.19(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo-router@58.1.1)(expo@58.1.4)(react-native-worklets@0.13.3(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3))(sql.js@1.17.0):
+    optionalDependencies:
+      '@types/sql.js': 1.16.1
+      expo-sqlite: 58.0.19(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo-router@58.1.1)(expo@58.1.4)(react-native-worklets@0.13.3(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(supports-color@8.1.1))(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
+      sql.js: 1.17.0
 
   drizzle-orm@0.45.4(@types/sql.js@1.16.1)(expo-sqlite@58.0.19(@expo/dom-webview@58.0.2)(@expo/log-box@58.0.16)(@expo/metro-runtime@58.0.19)(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.19(supports-color@8.1.1))(@react-native/metro-config@0.89.0(@babel/core@7.29.19(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@5.9.3))(sql.js@1.17.0):
     optionalDependencies:

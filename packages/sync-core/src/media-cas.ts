@@ -1,6 +1,9 @@
+import type { MediaUploadResult } from "./cloud-relay";
+
 /**
- * SHA-256 content-addressed media store (CAS) path resolver.
- * Pure string logic: no Node.js path module, safe for React Native and browser.
+ * SHA-256 content-addressed media store (CAS) path resolver and transfer helper.
+ * Pure string logic plus Web Crypto digest: no Node.js path module, safe for
+ * React Native and browser.
  *
  * Layout: <root>/media/sha256/<first-2-hex>/<sha256>.<ext>
  */
@@ -83,6 +86,115 @@ export function mediaCasRelativePath(sha256: string, ext: string): string {
   const shard = mediaCasShard(sha256);
   const normalizedExt = normalizeMediaExtension(ext);
   return `media/sha256/${shard}/${sha256}.${normalizedExt}`;
+}
+
+/** Compute the lowercase hex SHA-256 digest of a byte array. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("Web Crypto API is unavailable; cannot compute SHA-256.");
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await subtle.digest("SHA-256", copy);
+  let hex = "";
+  for (const byte of new Uint8Array(digest)) {
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+/** Local storage backend for CAS blobs (mobile cache or desktop app data directory). */
+export interface MediaCasLocalStore {
+  has(path: string): Promise<boolean>;
+  read(path: string): Promise<Uint8Array | null>;
+  write(path: string, bytes: Uint8Array): Promise<void>;
+}
+
+/** Minimal relay/peer media surface used for on-demand binary transfer. */
+export interface MediaCasTransfer {
+  hasMedia(sha256: string): Promise<boolean>;
+  getMedia(sha256: string): Promise<Uint8Array | null>;
+  putMedia(sha256: string, bytes: Uint8Array, contentType: string): Promise<MediaUploadResult>;
+}
+
+export interface MediaCasIngestResult {
+  sha256: string;
+  ext: AllowedMediaExtension;
+  relativePath: string;
+  path: string;
+  uploaded: boolean;
+}
+
+export interface MediaCasResolverOptions {
+  rootDir: string;
+  localStore: MediaCasLocalStore;
+  transfer?: MediaCasTransfer;
+}
+
+/**
+ * Content-addressed media resolver. Blobs are hashed with SHA-256 before they
+ * are stored or uploaded, deduplicated by digest, and downloaded on demand
+ * after the received bytes are verified against the expected digest.
+ */
+export class MediaCasResolver {
+  private readonly rootDir: string;
+  private readonly localStore: MediaCasLocalStore;
+  private readonly transfer?: MediaCasTransfer;
+
+  constructor(options: MediaCasResolverOptions) {
+    this.rootDir = normalizeRoot(options.rootDir);
+    this.localStore = options.localStore;
+    this.transfer = options.transfer;
+  }
+
+  /** Hash, store locally (deduplicated) and optionally upload a new binary blob. */
+  async ingestLocal(
+    bytes: Uint8Array,
+    mimeType: string,
+    options: { upload?: boolean } = {},
+  ): Promise<MediaCasIngestResult> {
+    const sha256 = await sha256Hex(bytes);
+    const ext = extensionForMimeType(mimeType);
+    const path = resolveMediaCasPath(this.rootDir, sha256, ext);
+    const relativePath = mediaCasRelativePath(sha256, ext);
+    if (!(await this.localStore.has(path))) {
+      await this.localStore.write(path, bytes);
+    }
+    let uploaded = false;
+    if (options.upload && this.transfer) {
+      if (!(await this.transfer.hasMedia(sha256))) {
+        await this.transfer.putMedia(sha256, bytes, mimeType);
+        uploaded = true;
+      }
+    }
+    return { sha256, ext, relativePath, path, uploaded };
+  }
+
+  /** Return the local blob path, downloading and hash-verifying it on demand. */
+  async ensureLocal(
+    sha256: string,
+    ext: string,
+    transfer: MediaCasTransfer | undefined = this.transfer,
+  ): Promise<{ path: string; downloaded: boolean }> {
+    const path = resolveMediaCasPath(this.rootDir, sha256, ext);
+    if (await this.localStore.has(path)) {
+      return { path, downloaded: false };
+    }
+    if (!transfer) {
+      throw new Error(`Media blob ${sha256} is not available locally and no transfer is configured.`);
+    }
+    const bytes = await transfer.getMedia(sha256);
+    if (!bytes) {
+      throw new Error(`Media blob ${sha256} was not found on the peer or relay.`);
+    }
+    const actual = await sha256Hex(bytes);
+    if (actual !== sha256) {
+      throw new Error(`Media hash mismatch: expected ${sha256}, got ${actual}.`);
+    }
+    await this.localStore.write(path, bytes);
+    return { path, downloaded: true };
+  }
 }
 
 /** Map a trusted MIME type to the extension stored in the CAS. */

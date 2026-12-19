@@ -14,6 +14,8 @@ CREATE TABLE devices (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 -- Immutable binary metadata. Bytes live in the SHA-256 CAS, never in SQLite BLOBs.
 CREATE TABLE media_assets (
@@ -29,6 +31,8 @@ CREATE TABLE media_assets (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE institutions (
   id TEXT PRIMARY KEY,
@@ -43,6 +47,8 @@ CREATE TABLE institutions (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE accounts (
   id TEXT PRIMARY KEY,
@@ -60,6 +66,8 @@ CREATE TABLE accounts (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE categories (
   id TEXT PRIMARY KEY,
@@ -72,6 +80,8 @@ CREATE TABLE categories (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE recurring_bills (
   id TEXT PRIMARY KEY,
@@ -93,6 +103,8 @@ CREATE TABLE recurring_bills (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE transactions (
   id TEXT PRIMARY KEY,
@@ -112,9 +124,17 @@ CREATE TABLE transactions (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 CREATE INDEX idx_tx_account_date ON transactions(account_id, occurred_at DESC) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 CREATE INDEX idx_tx_category_date ON transactions(category_id, occurred_at DESC) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 CREATE INDEX idx_tx_transfer_group ON transactions(transfer_group_id) WHERE transfer_group_id IS NOT NULL;
+--> statement-breakpoint
+
 
 CREATE TABLE transaction_items (
   id TEXT PRIMARY KEY,
@@ -130,7 +150,11 @@ CREATE TABLE transaction_items (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 CREATE INDEX idx_tx_items_tx ON transaction_items(transaction_id) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 
 CREATE TABLE transaction_receipts (
   id TEXT PRIMARY KEY,
@@ -142,7 +166,11 @@ CREATE TABLE transaction_receipts (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 CREATE INDEX idx_tx_receipts_tx ON transaction_receipts(transaction_id) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 
 CREATE TABLE budgets (
   id TEXT PRIMARY KEY,
@@ -155,6 +183,8 @@ CREATE TABLE budgets (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 
 CREATE TABLE budget_allocations (
   id TEXT PRIMARY KEY,
@@ -165,7 +195,11 @@ CREATE TABLE budget_allocations (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 CREATE UNIQUE INDEX idx_budget_alloc_unique ON budget_allocations(budget_id, category_id) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 
 CREATE TABLE bill_occurrences (
   id TEXT PRIMARY KEY,
@@ -178,7 +212,11 @@ CREATE TABLE bill_occurrences (
   updated_hlc TEXT NOT NULL,
   deleted_at INTEGER
 );
+--> statement-breakpoint
+
 CREATE UNIQUE INDEX idx_bill_occ_unique ON bill_occurrences(recurring_bill_id, due_ymd) WHERE deleted_at IS NULL;
+--> statement-breakpoint
+
 
 -- Field-level LWW mutation log (append-only outbox and inbox).
 CREATE TABLE hlc_changes (
@@ -191,7 +229,11 @@ CREATE TABLE hlc_changes (
   applied_locally INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (table_name, row_id, column_name, hlc)
 );
+--> statement-breakpoint
+
 CREATE INDEX idx_hlc_changes_seq ON hlc_changes(hlc ASC);
+--> statement-breakpoint
+
 
 -- Local-only metadata: never emitted into hlc_changes.
 CREATE TABLE sync_cursors (
@@ -201,6 +243,8 @@ CREATE TABLE sync_cursors (
   last_success_at INTEGER,
   last_error TEXT
 );
+--> statement-breakpoint
+
 
 CREATE TABLE local_media_state (
   sha256 TEXT PRIMARY KEY REFERENCES media_assets(sha256),

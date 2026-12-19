@@ -63,12 +63,28 @@ stable
 security invoker
 set search_path = public
 as $$
-  select *
-  from public.sync_changes
-  where auth.uid() = user_id
-    and (p_since_hlc is null or hlc > p_since_hlc)
-  order by hlc asc
-  limit greatest(1, least(coalesce(p_limit, 500), 1000));
+  -- Page boundaries include every row that shares the boundary HLC, so a
+  -- strict `hlc > p_since_hlc` cursor never skips sibling field deltas.
+  with params as (
+    select greatest(1, least(coalesce(p_limit, 500), 1000)) as lim
+  ),
+  boundary as (
+    select s.hlc
+    from public.sync_changes s, params
+    where auth.uid() = s.user_id
+      and (p_since_hlc is null or s.hlc > p_since_hlc)
+    order by s.hlc asc, s.table_name asc, s.row_id asc, s.column_name asc
+    limit 1 offset (select lim - 1 from params)
+  )
+  select s.*
+  from public.sync_changes s
+  where auth.uid() = s.user_id
+    and (p_since_hlc is null or s.hlc > p_since_hlc)
+    and (
+      not exists (select 1 from boundary)
+      or s.hlc <= (select hlc from boundary)
+    )
+  order by s.hlc asc, s.table_name asc, s.row_id asc, s.column_name asc;
 $$;
 
 revoke all on function public.pull_sync_changes(text, int) from public, anon;

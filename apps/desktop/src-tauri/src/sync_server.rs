@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::{Body, Bytes},
-    extract::{Path as AxumPath, State},
+    extract::{Path as AxumPath, Query, State},
     http::{header, HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -49,6 +49,13 @@ pub struct PullSyncRequest {
     pub limit: u32,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PullQuery {
+    pub since: Option<String>,
+    pub peer_id: Option<String>,
+    pub limit: Option<u32>,
+}
+
 fn default_pull_limit() -> u32 {
     DEFAULT_PULL_LIMIT
 }
@@ -79,6 +86,7 @@ pub struct PushSyncRequest {
 pub struct PushSyncResponse {
     pub accepted_count: usize,
     pub server_max_hlc: Option<String>,
+    pub current_hlc: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -106,8 +114,14 @@ pub async fn serve(bind: String, state: Arc<AppState>) -> Result<(), String> {
     let protected = Router::new()
         .route("/v1/sync/pull", post(pull))
         .route("/v1/sync/push", post(push))
+        .route("/api/v1/sync/pull", get(pull_get))
+        .route("/api/v1/sync/push", post(push))
         .route(
             "/v1/media/{sha256}",
+            head(head_media).get(get_media).put(put_media),
+        )
+        .route(
+            "/api/v1/media/{sha256}",
             head(head_media).get(get_media).put(put_media),
         )
         .layer(middleware::from_fn_with_state(state.clone(), require_hmac))
@@ -203,11 +217,12 @@ async fn require_hmac(
     Ok(next.run(request).await)
 }
 
-async fn pull(
-    State(state): State<Arc<AppState>>,
-    Json(request): Json<PullSyncRequest>,
+fn pull_response(
+    state: &Arc<AppState>,
+    since_hlc: Option<&str>,
+    limit: Option<u32>,
 ) -> Result<Json<PullSyncResponse>, Response> {
-    let limit = request.limit.clamp(1, MAX_PULL_LIMIT);
+    let limit = limit.unwrap_or(DEFAULT_PULL_LIMIT).clamp(1, MAX_PULL_LIMIT);
     let guard = state
         .db
         .lock()
@@ -218,11 +233,28 @@ async fn pull(
             "local database is locked (no SQLCipher key configured)",
         ));
     };
-    let (changes, has_more) =
-        db::pull_changes(conn, request.since_hlc.as_deref(), limit).map_err(|error| {
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, &error)
-        })?;
+    let (changes, has_more) = db::pull_changes(conn, since_hlc, limit)
+        .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error))?;
     Ok(Json(PullSyncResponse { changes, has_more }))
+}
+
+async fn pull(
+    State(state): State<Arc<AppState>>,
+    Json(request): Json<PullSyncRequest>,
+) -> Result<Json<PullSyncResponse>, Response> {
+    pull_response(&state, request.since_hlc.as_deref(), Some(request.limit))
+}
+
+async fn pull_get(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<PullQuery>,
+) -> Result<Json<PullSyncResponse>, Response> {
+    let since = query
+        .since
+        .as_deref()
+        .filter(|value| !value.trim().is_empty());
+    let _peer_id = query.peer_id;
+    pull_response(&state, since, query.limit)
 }
 
 async fn push(
@@ -270,13 +302,14 @@ async fn push(
             "local database is locked (no SQLCipher key configured)",
         ));
     };
-    let accepted_count = db::insert_changes(conn, &rows)
-        .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error))?;
+    let summary = db::apply_remote_changes(conn, &rows)
+        .map_err(|error| error_response(StatusCode::BAD_REQUEST, &error))?;
     let server_max_hlc = db::max_hlc(conn)
         .map_err(|error| error_response(StatusCode::INTERNAL_SERVER_ERROR, &error))?;
     Ok(Json(PushSyncResponse {
-        accepted_count,
-        server_max_hlc,
+        accepted_count: summary.accepted_changes,
+        server_max_hlc: server_max_hlc.clone(),
+        current_hlc: server_max_hlc,
     }))
 }
 

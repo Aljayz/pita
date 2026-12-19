@@ -16,8 +16,10 @@
     "@pita/shared-schema": "workspace:*"
   },
   "devDependencies": {
+    "@types/sql.js": "1.16.1",
     "drizzle-orm": "0.45.4",
     "fast-check": "4.11.0",
+    "sql.js": "1.17.0",
     "vitest": "5.1.2"
   }
 }

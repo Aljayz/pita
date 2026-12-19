@@ -1,9 +1,9 @@
-import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import {
   supabaseStoredCredentialsSchema,
   type SupabaseStoredCredentials,
 } from "@pita/validation";
+import { getOrCreateSqlCipherKey as provisionSqlCipherKey } from "./db-key";
 
 /**
  * Secrets that must never touch plain storage (SQLite, MMKV, AsyncStorage).
@@ -19,14 +19,6 @@ const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-function bytesToHex(bytes: Uint8Array): string {
-  let out = "";
-  for (const byte of bytes) {
-    out += byte.toString(16).padStart(2, "0");
-  }
-  return out;
-}
-
 async function getItem(key: string): Promise<string | null> {
   return SecureStore.getItemAsync(key, SECURE_STORE_OPTIONS);
 }
@@ -39,20 +31,9 @@ async function removeItem(key: string): Promise<void> {
   await SecureStore.deleteItemAsync(key, SECURE_STORE_OPTIONS);
 }
 
-async function generateHexKey(byteLength: number): Promise<string> {
-  const bytes = await Crypto.getRandomBytesAsync(byteLength);
-  return bytesToHex(bytes);
-}
-
 /** Return the 32-byte SQLCipher raw key (64 hex chars), creating it on first launch. */
 export async function getOrCreateSqlCipherKey(): Promise<string> {
-  const existing = await getItem(SECURE_KEYS.sqlcipherKeyHex);
-  if (existing && /^[0-9a-f]{64}$/.test(existing)) {
-    return existing;
-  }
-  const created = await generateHexKey(32);
-  await setItem(SECURE_KEYS.sqlcipherKeyHex, created);
-  return created;
+  return provisionSqlCipherKey();
 }
 
 /** Pairing secret shared by this device and its household peers (HMAC-SHA256 key). */

@@ -1,4 +1,5 @@
 mod db;
+mod keystore;
 mod sync_server;
 
 use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ use tauri_plugin_stronghold::Builder as StrongholdBuilder;
 const VAULT_SALT: &[u8] = b"pita-stronghold-vault-v1";
 
 /// Argon2id password -> 32-byte Stronghold vault key.
-fn derive_stronghold_key(password: &str) -> Vec<u8> {
+pub(crate) fn derive_stronghold_key(password: &str) -> Vec<u8> {
     use argon2::{Algorithm, Argon2, Params, Version};
 
     let params = match Params::new(65536, 3, 1, Some(32)) {
@@ -65,16 +66,13 @@ pub fn run() {
             let media_dir = data_dir.join("media").join("sha256");
             std::fs::create_dir_all(&media_dir)?;
 
-            // Phase 1: SQLCipher key provisioning is wired in Phase 2. When a
-            // 32-byte hex key is supplied via the environment, open the DB with
-            // the mandatory PRAGMA cipher_version guard; otherwise stay locked.
-            let db = match std::env::var("PITA_DB_KEY_HEX").ok() {
-                Some(key_hex) => Some(
-                    db::open_encrypted(&db_path, &key_hex)
-                        .map_err(|error| std::io::Error::other(error))?,
-                ),
-                None => None,
-            };
+            let device_id = default_device_id();
+            // Provision or fetch the 256-bit SQLCipher key from the Stronghold
+            // vault, then open the database with the mandatory PRAGMA
+            // cipher_version guard.
+            let master_key_hex = keystore::provision_master_key(&data_dir, &device_id)?;
+            let db = db::open_encrypted(&db_path, &master_key_hex)
+                .map_err(std::io::Error::other)?;
 
             let sync_secret = std::env::var("PITA_SYNC_SECRET")
                 .ok()
@@ -84,10 +82,10 @@ pub fn run() {
             });
 
             let state = Arc::new(sync_server::AppState {
-                device_id: default_device_id(),
+                device_id,
                 app_version: app.package_info().version.to_string(),
                 schema_version: db::SCHEMA_VERSION,
-                db: Mutex::new(db),
+                db: Mutex::new(Some(db)),
                 sync_secret,
                 media_dir,
             });
