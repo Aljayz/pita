@@ -139,6 +139,7 @@ export const transactions = sqliteTable(
     merchant: text("merchant"),
     title: text("title").notNull(),
     notes: text("notes"),
+    tags: text("tags"),
     status: text("status", { enum: ["pending", "cleared", "reconciled"] })
       .notNull()
       .default("cleared"),

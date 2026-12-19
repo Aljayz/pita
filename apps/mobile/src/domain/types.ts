@@ -1,0 +1,126 @@
+import type { ProjectedBillOccurrence } from "@pita/shared-schema/finance";
+
+export type TransactionKind = "expense" | "income" | "transfer_out" | "transfer_in" | "adjustment";
+export type TransactionDraftKind = "expense" | "income";
+export type TransactionStatus = "pending" | "cleared" | "reconciled";
+export type TransactionDirectionFilter = "all" | "expense" | "income";
+
+export interface CategoryOption {
+  id: string;
+  parentId: string | null;
+  name: string;
+  direction: "expense" | "income" | "both";
+  iconName: string;
+  colorHex: string;
+  sortOrder: number;
+}
+
+export interface AccountSummary {
+  id: string;
+  institutionId: string;
+  institutionName: string;
+  institutionKind: string;
+  brandColor: string | null;
+  name: string;
+  accountType: "checking" | "savings" | "ewallet" | "cash" | "credit_card" | "loan";
+  currencyCode: string;
+  openingBalanceMinor: number;
+  balanceMinor: number;
+  includeInNetWorth: number;
+  sortOrder: number;
+}
+
+export interface TransactionListItem {
+  id: string;
+  accountId: string;
+  accountName: string;
+  categoryId: string | null;
+  categoryName: string | null;
+  categoryColor: string | null;
+  kind: TransactionKind;
+  amountMinor: number;
+  currencyCode: string;
+  occurredAt: number;
+  merchant: string | null;
+  title: string;
+  notes: string | null;
+  tags: string | null;
+  status: TransactionStatus;
+  receiptSha256: string | null;
+}
+
+export interface TransactionItemRow {
+  id: string;
+  categoryId: string | null;
+  name: string;
+  quantityMilli: number;
+  unitLabel: string | null;
+  unitPriceMinor: number;
+  lineTotalMinor: number;
+  skuOrNote: string | null;
+  sortOrder: number;
+}
+
+export interface TransactionDetail {
+  transaction: TransactionListItem;
+  items: TransactionItemRow[];
+  receiptSha256: string | null;
+}
+
+export interface TransactionFilters {
+  search?: string;
+  accountId?: string | null;
+  categoryId?: string | null;
+  direction?: TransactionDirectionFilter;
+  limit?: number;
+  offset?: number;
+}
+
+export interface TransactionPage {
+  rows: TransactionListItem[];
+  hasMore: boolean;
+}
+
+export interface CategorySpendSummary {
+  categoryId: string | null;
+  categoryName: string;
+  categoryColor: string;
+  amountBaseMinor: number;
+}
+
+export interface SyncCursorView {
+  peerKey: string;
+  lastPulledHlc: string | null;
+  lastPushedHlc: string | null;
+  lastSuccessAt: number | null;
+  lastError: string | null;
+}
+
+export interface DashboardData {
+  baseCurrency: string;
+  netWorthBaseMinor: number;
+  monthSpentBaseMinor: number;
+  monthIncomeBaseMinor: number;
+  accounts: AccountSummary[];
+  topCategories: CategorySpendSummary[];
+  recentTransactions: TransactionListItem[];
+  upcomingBills: ProjectedBillOccurrence[];
+  localChangeCount: number;
+  categories: CategoryOption[];
+}
+
+export interface NewAccountInput {
+  institutionName: string;
+  institutionKind: "bank" | "ewallet" | "cash" | "credit" | "investment" | "other";
+  accountName: string;
+  accountType: "checking" | "savings" | "ewallet" | "cash" | "credit_card" | "loan";
+  currencyCode: string;
+  openingBalanceMinor: number;
+  includeInNetWorth?: boolean;
+}
+
+export interface TransactionSplitInput {
+  name: string;
+  amountMinor: number;
+  categoryId: string | null;
+}

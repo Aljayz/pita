@@ -8,7 +8,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.pita.app",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Pita uses the camera to photograph receipts and attach them to transactions."
+      }
     },
     "android": {
       "package": "com.pita.app"
@@ -27,6 +30,12 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Pita uses the camera to photograph receipts and attach them to transactions."
+        }
+      ],
       "./plugins/with-r8-keep-rules",
       "expo-background-task"
     ],

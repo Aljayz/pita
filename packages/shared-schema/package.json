@@ -8,7 +8,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./currency": "./src/currency.ts",
-    "./migrations/0000_initial.sql": "./migrations/0000_initial.sql"
+    "./finance": "./src/finance.ts",
+    "./migrations/0000_initial.sql": "./migrations/0000_initial.sql",
+    "./migrations/0001_transaction_tags.sql": "./migrations/0001_transaction_tags.sql"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

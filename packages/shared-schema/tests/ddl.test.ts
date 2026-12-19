@@ -3,6 +3,7 @@ import initSqlJs, { type Database } from "sql.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const DDL = readFileSync(new URL("../migrations/0000_initial.sql", import.meta.url), "utf8");
+const DDL_V2 = readFileSync(new URL("../migrations/0001_transaction_tags.sql", import.meta.url), "utf8");
 
 const EXPECTED_TABLES = [
   "accounts",
@@ -49,6 +50,7 @@ describe("canonical SQLite DDL (0000_initial.sql)", () => {
     db = new SQL.Database();
     db.run("PRAGMA foreign_keys = ON;");
     db.run(DDL);
+    db.run(DDL_V2);
   });
 
   afterAll(() => {
@@ -97,6 +99,11 @@ describe("canonical SQLite DDL (0000_initial.sql)", () => {
       "last_success_at",
       "last_error",
     ]);
+  });
+
+  it("adds the Phase 4 transaction tags column through migration 0001", () => {
+    const txColumns = all(db, "PRAGMA table_info(transactions)").map((col) => String(col.name));
+    expect(txColumns).toContain("tags");
   });
 
   it("stores money as INTEGER minor units", () => {

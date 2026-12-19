@@ -35,3 +35,13 @@ export function getWifiOnlyUploads(): boolean {
 export function setWifiOnlyUploads(enabled: boolean): void {
   prefs.set(WIFI_ONLY_UPLOADS_KEY, enabled);
 }
+
+const DESKTOP_SYNC_URL_KEY = "sync.desktop_url";
+
+export function getDesktopSyncUrl(): string {
+  return prefs.getString(DESKTOP_SYNC_URL_KEY) ?? "";
+}
+
+export function setDesktopSyncUrl(url: string): void {
+  prefs.set(DESKTOP_SYNC_URL_KEY, url.trim().replace(/\/+$/, ""));
+}

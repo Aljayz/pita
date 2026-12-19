@@ -1,54 +1,373 @@
-import { ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useCallback, useState } from "react";
+import { useFocusEffect, useRouter, type Href } from "expo-router";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calendar,
+  Plus,
+  ReceiptText,
+  Wallet,
+} from "lucide-react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { formatMinor } from "@pita/shared-schema/currency";
-import { designTokens, logoFallbackFor } from "@pita/ui-tokens";
+import {
+  BASELINE_CURRENCY,
+  canConvertCurrency,
+  convertMinor,
+} from "@pita/shared-schema/finance";
+import { logoFallbackFor } from "@pita/ui-tokens";
+import { BottomNav } from "../src/components/bottom-nav";
+import { getDashboardData } from "../src/domain/queries";
+import type { AccountSummary, DashboardData, TransactionListItem } from "../src/domain/types";
+import { formatDueLabel, formatShortDate } from "../src/lib/format";
 
-const fallback = logoFallbackFor("pita", "Pita");
+function approximateBase(amountMinor: number, currencyCode: string): string | null {
+  if (currencyCode === BASELINE_CURRENCY) return null;
+  if (!canConvertCurrency(currencyCode, BASELINE_CURRENCY)) return null;
+  try {
+    return `≈ ${formatMinor(convertMinor(amountMinor, currencyCode, BASELINE_CURRENCY), BASELINE_CURRENCY)}`;
+  } catch {
+    return null;
+  }
+}
+
+function AccountCard({ account }: { account: AccountSummary }) {
+  const fallback = logoFallbackFor(account.institutionId, account.institutionName);
+  const approx = approximateBase(account.balanceMinor, account.currencyCode);
+  return (
+    <View className="flex-row items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+      <View
+        className="h-10 w-10 items-center justify-center rounded-lg"
+        style={{ backgroundColor: account.brandColor ?? fallback.backgroundColor }}
+      >
+        <Text className="text-sm font-semibold" style={{ color: fallback.textColor }}>
+          {fallback.initials}
+        </Text>
+      </View>
+      <View className="flex-1">
+        <Text className="text-sm font-semibold text-ink" numberOfLines={1}>
+          {account.name}
+        </Text>
+        <Text className="text-xs text-muted" numberOfLines={1}>
+          {account.institutionName} · {account.accountType.replace("_", " ")}
+          {account.includeInNetWorth === 1 ? "" : " · excluded from net worth"}
+        </Text>
+      </View>
+      <View className="items-end">
+        <Text
+          selectable
+          className="text-sm font-semibold text-ink"
+          style={{ fontVariant: ["tabular-nums"] }}
+        >
+          {formatMinor(account.balanceMinor, account.currencyCode)}
+        </Text>
+        {approx ? (
+          <Text className="text-[11px] text-muted" style={{ fontVariant: ["tabular-nums"] }}>
+            {approx} est.
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function MiniTransactionRow({ transaction }: { transaction: TransactionListItem }) {
+  const router = useRouter();
+  const expense = transaction.kind === "expense";
+  return (
+    <Pressable
+      onPress={() => router.push(`/transaction-form?id=${transaction.id}` as Href)}
+      className="flex-row items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 active:bg-surface-muted"
+    >
+      <View
+        className="h-8 w-8 items-center justify-center rounded-md"
+        style={{ backgroundColor: `${transaction.categoryColor ?? "#5B6B63"}1F` }}
+      >
+        {expense ? (
+          <ArrowUpRight size={16} color={transaction.categoryColor ?? "#5B6B63"} />
+        ) : (
+          <ArrowDownLeft size={16} color={transaction.categoryColor ?? "#1D7A46"} />
+        )}
+      </View>
+      <View className="flex-1">
+        <Text className="text-sm font-medium text-ink" numberOfLines={1}>
+          {transaction.title}
+        </Text>
+        <Text className="text-xs text-muted" numberOfLines={1}>
+          {transaction.categoryName ?? "Uncategorized"} · {formatShortDate(transaction.occurredAt)}
+          {transaction.receiptSha256 ? " · receipt" : ""}
+        </Text>
+      </View>
+      <Text
+        className={`text-sm font-semibold ${expense ? "text-ink" : "text-positive"}`}
+        style={{ fontVariant: ["tabular-nums"] }}
+      >
+        {expense ? "−" : "+"}
+        {formatMinor(transaction.amountMinor, transaction.currencyCode)}
+      </Text>
+    </Pressable>
+  );
+}
 
 export default function HomeScreen() {
+  const router = useRouter();
+  const [data, setData] = useState<DashboardData | null>(() => {
+    try {
+      return getDashboardData();
+    } catch {
+      return null;
+    }
+  });
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    try {
+      setData(getDashboardData());
+      setError(null);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : String(loadError));
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+
+  if (!data) {
+    return (
+      <View className="flex-1 bg-canvas">
+        <View className="flex-1 items-center justify-center gap-3 px-6">
+          <Text className="text-base font-semibold text-ink">Overview is unavailable</Text>
+          <Text selectable className="text-center text-sm text-muted">
+            {error ?? "Could not read local balances."}
+          </Text>
+          <Pressable
+            onPress={load}
+            className="rounded-lg bg-accent px-4 py-2 active:opacity-80"
+          >
+            <Text className="text-sm font-semibold text-accent-foreground">Try again</Text>
+          </Pressable>
+        </View>
+        <BottomNav />
+      </View>
+    );
+  }
+
+  const maxCategorySpend = data.topCategories[0]?.amountBaseMinor ?? 1;
+
   return (
-    <SafeAreaView className="flex-1 bg-canvas">
+    <View className="flex-1 bg-canvas">
       <ScrollView
         className="flex-1"
-        contentContainerClassName="px-screen-x py-8 gap-6"
+        contentContainerStyle={{ padding: 20, paddingBottom: 28, gap: 20 }}
+        contentInsetAdjustmentBehavior="automatic"
       >
-        <View className="flex-row items-center gap-3">
-          <View
-            className="h-12 w-12 items-center justify-center rounded-xl"
-            style={{ backgroundColor: fallback.backgroundColor }}
+        <Animated.View entering={FadeIn.duration(220)}>
+          <View className="overflow-hidden rounded-2xl bg-accent p-5">
+            <Text className="text-xs font-medium text-accent-foreground/75">
+              Net worth · {data.baseCurrency} baseline (estimated)
+            </Text>
+            <Text
+              selectable
+              className="mt-1 text-3xl font-semibold tracking-tight text-accent-foreground"
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {formatMinor(data.netWorthBaseMinor, data.baseCurrency)}
+            </Text>
+            <View className="mt-4 flex-row gap-3">
+              <View className="flex-1 rounded-xl bg-white/10 p-3">
+                <Text className="text-[11px] font-medium text-accent-foreground/75">
+                  Spent this month
+                </Text>
+                <Text
+                  selectable
+                  className="mt-1 text-base font-semibold text-accent-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {formatMinor(data.monthSpentBaseMinor, data.baseCurrency)}
+                </Text>
+              </View>
+              <View className="flex-1 rounded-xl bg-white/10 p-3">
+                <Text className="text-[11px] font-medium text-accent-foreground/75">
+                  Income this month
+                </Text>
+                <Text
+                  selectable
+                  className="mt-1 text-base font-semibold text-accent-foreground"
+                  style={{ fontVariant: ["tabular-nums"] }}
+                >
+                  {formatMinor(data.monthIncomeBaseMinor, data.baseCurrency)}
+                </Text>
+              </View>
+            </View>
+            <View className="mt-4 flex-row items-center justify-between">
+              <Text className="text-[11px] text-accent-foreground/70">
+                Offline · SQLCipher encrypted
+              </Text>
+              <LockedPill count={data.localChangeCount} />
+            </View>
+          </View>
+        </Animated.View>
+
+        <View className="flex-row gap-3">
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/transaction-form" as Href)}
+            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 active:opacity-85"
           >
-            <Text className="text-lg font-semibold" style={{ color: fallback.textColor }}>
-              {fallback.initials}
-            </Text>
-          </View>
-          <View>
-            <Text className="text-2xl font-semibold tracking-tight text-ink">Pita</Text>
-            <Text className="text-sm text-muted">
-              {designTokens.name} · offline-first budget tracker
-            </Text>
-          </View>
+            <Plus size={18} color="#FFFFFF" strokeWidth={2.4} />
+            <Text className="text-sm font-semibold text-accent-foreground">Add transaction</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/account-form" as Href)}
+            className="flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+          >
+            <Wallet size={18} color="#0E6B4E" strokeWidth={2} />
+            <Text className="text-sm font-semibold text-ink">Account</Text>
+          </Pressable>
         </View>
 
-        <View className="rounded-xl border border-line bg-surface p-5">
-          <Text className="text-xs font-medium uppercase tracking-wide text-muted">
-            Net balance
-          </Text>
-          <Text className="mt-1 text-3xl font-semibold text-ink">
-            {formatMinor(0, "PHP")}
-          </Text>
-          <Text className="mt-2 text-sm text-muted">
-            Local-only mode. Your data stays encrypted on this device.
-          </Text>
-        </View>
+        {data.accounts.length === 0 ? (
+          <View className="rounded-xl border border-dashed border-line bg-surface p-5">
+            <Text className="text-base font-semibold text-ink">Add your first account</Text>
+            <Text className="mt-1 text-sm leading-5 text-muted">
+              Create a bank, e-wallet or cash account. Balances start from the opening
+              amount you enter, then follow every transaction you log.
+            </Text>
+            <Pressable
+              onPress={() => router.push("/account-form" as Href)}
+              className="mt-3 self-start rounded-lg bg-accent-soft px-3 py-2 active:opacity-80"
+            >
+              <Text className="text-sm font-semibold text-accent">Set up an account</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View className="gap-2">
+            <View className="flex-row items-baseline justify-between">
+              <Text className="text-base font-semibold text-ink">Accounts</Text>
+              <Text className="text-xs text-muted">{data.accounts.length} active</Text>
+            </View>
+            <View className="overflow-hidden rounded-xl border border-line bg-surface">
+              {data.accounts.map((account) => (
+                <AccountCard key={account.id} account={account} />
+              ))}
+            </View>
+          </View>
+        )}
 
-        <View className="rounded-xl bg-accent-soft p-5">
-          <Text className="text-base font-semibold text-ink">Phase 1 ready</Text>
-          <Text className="mt-1 text-sm text-muted">
-            Encrypted storage, shared schema and sync foundations are wired up.
-            Add accounts and transactions in the next phase.
-          </Text>
+        {data.topCategories.length > 0 ? (
+          <View className="gap-2">
+            <Text className="text-base font-semibold text-ink">Top spending this month</Text>
+            <View className="gap-3 rounded-xl border border-line bg-surface p-4">
+              {data.topCategories.map((category) => (
+                <View key={category.categoryId ?? "uncategorized"} className="gap-1.5">
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-1 flex-row items-center gap-2 pr-3">
+                      <View
+                        className="h-2.5 w-2.5 rounded-sm"
+                        style={{ backgroundColor: category.categoryColor }}
+                      />
+                      <Text className="flex-1 text-sm text-ink" numberOfLines={1}>
+                        {category.categoryName}
+                      </Text>
+                    </View>
+                    <Text
+                      className="text-sm font-medium text-ink"
+                      style={{ fontVariant: ["tabular-nums"] }}
+                    >
+                      {formatMinor(category.amountBaseMinor, data.baseCurrency)}
+                    </Text>
+                  </View>
+                  <View className="h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                    <View
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.max(4, Math.round((category.amountBaseMinor / maxCategorySpend) * 100))}%`,
+                        backgroundColor: category.categoryColor,
+                      }}
+                    />
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        {data.upcomingBills.length > 0 ? (
+          <View className="gap-2">
+            <View className="flex-row items-center gap-2">
+              <Calendar size={16} color="#5B6B63" />
+              <Text className="text-base font-semibold text-ink">Upcoming bills</Text>
+            </View>
+            <View className="overflow-hidden rounded-xl border border-line bg-surface">
+              {data.upcomingBills.map((bill) => (
+                <View
+                  key={`${bill.billId}-${bill.dueYmd}`}
+                  className="flex-row items-center justify-between border-b border-line px-4 py-3 last:border-b-0"
+                >
+                  <View className="flex-1 pr-3">
+                    <Text className="text-sm font-medium text-ink" numberOfLines={1}>
+                      {bill.name}
+                    </Text>
+                    <Text className="text-xs text-muted">
+                      {bill.dueYmd} · {formatDueLabel(bill.daysUntil)}
+                    </Text>
+                  </View>
+                  <Text
+                    className={`text-sm font-semibold ${bill.isDueSoon ? "text-warning" : "text-ink"}`}
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {formatMinor(bill.amountMinor, bill.currencyCode)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        <View className="gap-2">
+          <View className="flex-row items-center justify-between">
+            <View className="flex-row items-center gap-2">
+              <ReceiptText size={16} color="#5B6B63" />
+              <Text className="text-base font-semibold text-ink">Recent transactions</Text>
+            </View>
+            <Pressable
+              onPress={() => router.push("/transactions" as Href)}
+              className="py-1 active:opacity-70"
+            >
+              <Text className="text-sm font-semibold text-accent">See all</Text>
+            </Pressable>
+          </View>
+          {data.recentTransactions.length === 0 ? (
+            <View className="rounded-xl border border-line bg-surface px-4 py-6">
+              <Text className="text-center text-sm text-muted">
+                No transactions yet. Add one and your account balance updates immediately.
+              </Text>
+            </View>
+          ) : (
+            <View className="overflow-hidden rounded-xl border border-line bg-surface">
+              {data.recentTransactions.map((transaction) => (
+                <MiniTransactionRow key={transaction.id} transaction={transaction} />
+              ))}
+            </View>
+          )}
         </View>
       </ScrollView>
-    </SafeAreaView>
+      <BottomNav />
+    </View>
+  );
+}
+
+function LockedPill({ count }: { count: number }) {
+  return (
+    <View className="rounded-full bg-white/15 px-2.5 py-1">
+      <Text className="text-[11px] font-medium text-accent-foreground">
+        {count} local {count === 1 ? "delta" : "deltas"}
+      </Text>
+    </View>
   );
 }

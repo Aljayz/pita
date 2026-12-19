@@ -5,9 +5,11 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 pub const MIGRATION_V1_SQL: &str =
     include_str!("../../../../packages/shared-schema/migrations/0000_initial.sql");
+pub const MIGRATION_V2_SQL: &str =
+    include_str!("../../../../packages/shared-schema/migrations/0001_transaction_tags.sql");
 pub const SQLCIPHER_UNAVAILABLE_MESSAGE: &str =
     "SQLCipher unavailable: refusing to store unencrypted financial data.";
 
@@ -140,6 +142,7 @@ const SYNC_TABLE_COLUMNS: [(&str, &str, &[&str]); 12] = [
             "merchant",
             "title",
             "notes",
+            "tags",
             "status",
             "recurring_bill_id",
             "deleted_at",
@@ -212,7 +215,7 @@ const SYNC_TABLE_COLUMNS: [(&str, &str, &[&str]); 12] = [
     ),
 ];
 
-fn sync_table_entry(table_name: &str) -> Option<(&'static str, &'static [&'static str])> {
+pub(crate) fn sync_table_entry(table_name: &str) -> Option<(&'static str, &'static [&'static str])> {
     SYNC_TABLE_COLUMNS
         .iter()
         .find(|(table, _, _)| *table == table_name)
@@ -225,11 +228,11 @@ fn is_syncable_field(table_name: &str, column_name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn quote_ident(name: &str) -> String {
+pub(crate) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn decode_value_json(raw: &Option<String>) -> Result<SqlValue, String> {
+pub(crate) fn decode_value_json(raw: &Option<String>) -> Result<SqlValue, String> {
     let Some(text) = raw else {
         return Ok(SqlValue::Null);
     };
@@ -326,11 +329,21 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             "Database schema version {current} is newer than this app supports ({SCHEMA_VERSION})"
         ));
     }
-    if current < 1 {
+    let mut version = current;
+    if version < 1 {
         let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
         tx.execute_batch(MIGRATION_V1_SQL)
             .map_err(|error| error.to_string())?;
         tx.pragma_update(None, "user_version", 1)
+            .map_err(|error| error.to_string())?;
+        tx.commit().map_err(|error| error.to_string())?;
+        version = 1;
+    }
+    if version < 2 {
+        let tx = conn.unchecked_transaction().map_err(|error| error.to_string())?;
+        tx.execute_batch(MIGRATION_V2_SQL)
+            .map_err(|error| error.to_string())?;
+        tx.pragma_update(None, "user_version", 2)
             .map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
     }
@@ -683,6 +696,7 @@ mod tests {
         let conn = Connection::open_in_memory().expect("open memory db");
         conn.execute_batch("PRAGMA foreign_keys = ON;").expect("pragmas");
         conn.execute_batch(MIGRATION_V1_SQL).expect("schema");
+        conn.execute_batch(MIGRATION_V2_SQL).expect("schema v2");
         conn
     }
 

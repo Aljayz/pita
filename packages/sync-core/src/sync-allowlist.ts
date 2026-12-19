@@ -92,6 +92,7 @@ export const SYNC_TABLE_COLUMNS = {
     "merchant",
     "title",
     "notes",
+    "tags",
     "status",
     "recurring_bill_id",
     "deleted_at",

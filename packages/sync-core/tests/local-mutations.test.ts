@@ -14,6 +14,10 @@ const DDL = readFileSync(
   new URL("../../shared-schema/migrations/0000_initial.sql", import.meta.url),
   "utf8",
 );
+const DDL_V2 = readFileSync(
+  new URL("../../shared-schema/migrations/0001_transaction_tags.sql", import.meta.url),
+  "utf8",
+);
 
 const NOW = 1_766_148_000_000;
 
@@ -89,6 +93,7 @@ describe("atomic local mutations + hlc_changes outbox", () => {
     db = new SQL.Database();
     db.run("PRAGMA foreign_keys = ON;");
     db.run(DDL);
+    db.run(DDL_V2);
     session = createSession(db);
     clock = new HlcClock({ deviceId: "dev-phone", now: () => NOW });
   }
@@ -203,6 +208,87 @@ describe("atomic local mutations + hlc_changes outbox", () => {
       [deleteRecord.hlc],
     );
     expect(outbox).toEqual([{ column_name: "deleted_at", value_json: String(NOW + 500) }]);
+  });
+
+  it("editing a transaction amount or category emits only those field-level deltas", async () => {
+    freshDatabase();
+    const instId = "0193c9f2-a1b4-7000-8000-000000000011";
+    const accId = "0193c9f2-a1b4-7000-8000-000000000012";
+    const catA = "0193c9f2-a1b4-7000-8000-000000000013";
+    const catB = "0193c9f2-a1b4-7000-8000-000000000014";
+    const txId = "0193c9f2-a1b4-7000-8000-000000000015";
+    await insertLocalRow(session, clock, "institutions", {
+      ...mockInstitution(instId),
+    });
+    await insertLocalRow(session, clock, "accounts", {
+      id: accId,
+      institution_id: instId,
+      name: "Everyday",
+      account_type: "checking",
+      currency_code: "USD",
+      opening_balance_minor: 0,
+      opening_balance_date: NOW,
+      include_in_net_worth: 1,
+      sort_order: 0,
+      deleted_at: null,
+    });
+    await insertLocalRow(session, clock, "categories", {
+      id: catA,
+      parent_id: null,
+      name: "Dining",
+      direction: "expense",
+      icon_name: "utensils",
+      color_hex: "#B4692B",
+      sort_order: 10,
+      deleted_at: null,
+    });
+    await insertLocalRow(session, clock, "categories", {
+      id: catB,
+      parent_id: null,
+      name: "Groceries",
+      direction: "expense",
+      icon_name: "shopping-cart",
+      color_hex: "#0E6B4E",
+      sort_order: 20,
+      deleted_at: null,
+    });
+    const insertedTx = await insertLocalRow(session, clock, "transactions", {
+      id: txId,
+      account_id: accId,
+      category_id: catA,
+      kind: "expense",
+      amount_minor: 1299,
+      currency_code: "USD",
+      occurred_at: NOW,
+      merchant: "Cafe",
+      title: "Lunch",
+      tags: "work,lunch",
+      notes: null,
+      status: "cleared",
+      deleted_at: null,
+    });
+    const txChangeCount = allRows(
+      db,
+      "SELECT column_name, value_json FROM hlc_changes WHERE table_name = 'transactions' AND row_id = ? AND hlc = ?",
+      [txId, insertedTx.hlc],
+    );
+    expect(txChangeCount.map((row) => row.column_name)).toContain("tags");
+
+    const edit = await updateLocalRow(session, clock, "transactions", txId, {
+      amount_minor: 1599,
+      category_id: catB,
+    });
+    const deltas = allRows(
+      db,
+      "SELECT column_name, value_json FROM hlc_changes WHERE table_name = 'transactions' AND row_id = ? AND hlc = ? ORDER BY column_name",
+      [txId, edit.hlc],
+    );
+    expect(deltas).toEqual([
+      { column_name: "amount_minor", value_json: "1599" },
+      { column_name: "category_id", value_json: JSON.stringify(catB) },
+    ]);
+    const stored = allRows(db, "SELECT amount_minor, category_id, updated_hlc FROM transactions WHERE id = ?", [txId]);
+    expect(stored[0]).toEqual({ amount_minor: 1599, category_id: catB, updated_hlc: edit.hlc });
   });
 
   it("rejects unknown tables, unknown columns and updated_hlc writes", async () => {
