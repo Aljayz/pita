@@ -6,7 +6,6 @@ import { Image } from "expo-image";
 import {
   Camera,
   Check,
-  ChevronDown,
   CircleAlert,
   Plus,
   Trash2,
@@ -16,7 +15,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -34,6 +32,7 @@ import {
   listCategories,
   parseLocalDateInput,
 } from "../src/domain/queries";
+import { DropdownSelect } from "../src/components/dropdown-select";
 import { prepareReceiptFromBase64, type PreparedReceipt } from "../src/domain/receipts";
 import { createTransaction, updateTransaction } from "../src/domain/writes";
 import type {
@@ -59,32 +58,6 @@ function nextSplitKey(): string {
 
 function SectionTitle({ children }: { children: string }) {
   return <Text className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</Text>;
-}
-
-function ChoiceChip({
-  label,
-  active,
-  onPress,
-  color,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-  color?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      className={`flex-row items-center gap-1.5 rounded-lg border px-3 py-2 active:opacity-75 ${
-        active ? "border-accent bg-accent-soft" : "border-line bg-surface"
-      }`}
-    >
-      {color ? <View className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} /> : null}
-      <Text className={`text-sm font-medium ${active ? "text-accent" : "text-ink"}`}>{label}</Text>
-    </Pressable>
-  );
 }
 
 export default function TransactionFormScreen() {
@@ -154,7 +127,6 @@ export default function TransactionFormScreen() {
     initialDetail?.receiptSha256 ?? null,
   );
 
-  const [categorySelectOpen, setCategorySelectOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
@@ -188,8 +160,6 @@ export default function TransactionFormScreen() {
       ),
     [categories, kind],
   );
-  const selectedCategory =
-    eligibleCategories.find((category) => category.id === categoryId) ?? null;
 
   useEffect(() => {
     if (eligibleCategories.length === 0) {
@@ -487,21 +457,19 @@ export default function TransactionFormScreen() {
             <View className="gap-2">
               <SectionTitle>Account</SectionTitle>
               {accounts.length > 0 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {accounts.map((account) => (
-                    <ChoiceChip
-                      key={account.id}
-                      label={`${account.name} · ${account.currencyCode}`}
-                      active={accountId === account.id}
-                      onPress={() => setAccountId(account.id)}
-                    />
-                  ))}
-                </ScrollView>
+                <DropdownSelect
+                  title="Account"
+                  value={accountId || null}
+                  options={accounts.map((account) => ({
+                    value: account.id,
+                    label: `${account.name} · ${account.currencyCode}`,
+                  }))}
+                  onChange={(next) => {
+                    if (next !== null) setAccountId(next);
+                  }}
+                  placeholder="Select account"
+                  searchable={accounts.length > 6}
+                />
               ) : (
                 <Text className="text-sm text-muted">Add an account to continue.</Text>
               )}
@@ -509,36 +477,19 @@ export default function TransactionFormScreen() {
 
             <View className="gap-2">
               <SectionTitle>Category</SectionTitle>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Category: ${selectedCategory ? selectedCategory.name : "Select category"}`}
-                accessibilityState={{ expanded: categorySelectOpen }}
+              <DropdownSelect
+                title="Category"
+                value={categoryId}
+                options={eligibleCategories.map((category) => ({
+                  value: category.id,
+                  label: category.name,
+                  color: category.colorHex,
+                }))}
+                onChange={setCategoryId}
+                placeholder={eligibleCategories.length === 0 ? "No categories" : "Select category"}
                 disabled={eligibleCategories.length === 0}
-                onPress={() => setCategorySelectOpen(true)}
-                className="flex-row items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 active:opacity-80 disabled:opacity-60"
-              >
-                <View className="min-w-0 flex-1 flex-row items-center gap-2">
-                  {selectedCategory ? (
-                    <View
-                      className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: selectedCategory.colorHex }}
-                    />
-                  ) : null}
-                  <Text
-                    className={`flex-1 text-sm font-semibold ${
-                      selectedCategory ? "text-ink" : "text-muted"
-                    }`}
-                    numberOfLines={1}
-                  >
-                    {selectedCategory
-                      ? selectedCategory.name
-                      : eligibleCategories.length === 0
-                        ? "No categories"
-                        : "Select category"}
-                  </Text>
-                </View>
-                <ChevronDown size={16} color={palette.muted} />
-              </Pressable>
+                searchable={eligibleCategories.length > 6}
+              />
             </View>
 
             <View className="gap-2">
@@ -666,22 +617,18 @@ export default function TransactionFormScreen() {
                           style={{ fontVariant: ["tabular-nums"] }}
                           accessibilityLabel={`Split ${index + 1} amount`}
                         />
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={{ gap: 6 }}
-                          keyboardShouldPersistTaps="handled"
-                        >
-                          {eligibleCategories.map((category) => (
-                            <ChoiceChip
-                              key={category.id}
-                              label={category.name}
-                              color={category.colorHex}
-                              active={split.categoryId === category.id}
-                              onPress={() => updateSplit(split.key, { categoryId: category.id })}
-                            />
-                          ))}
-                        </ScrollView>
+                        <DropdownSelect
+                          title={`Split ${index + 1} category`}
+                          value={split.categoryId}
+                          options={eligibleCategories.map((category) => ({
+                            value: category.id,
+                            label: category.name,
+                            color: category.colorHex,
+                          }))}
+                          onChange={(next) => updateSplit(split.key, { categoryId: next })}
+                          placeholder="Select category"
+                          searchable={eligibleCategories.length > 6}
+                        />
                       </View>
                     ))}
                     <Pressable
@@ -836,105 +783,6 @@ export default function TransactionFormScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </View>
-      <CategorySelectModal
-        open={categorySelectOpen}
-        categories={eligibleCategories}
-        selectedId={categoryId}
-        onClose={() => setCategorySelectOpen(false)}
-        onSelect={(nextCategoryId) => {
-          setCategoryId(nextCategoryId);
-          setCategorySelectOpen(false);
-        }}
-      />
     </>
-  );
-}
-
-function CategorySelectModal({
-  open,
-  categories,
-  selectedId,
-  onClose,
-  onSelect,
-}: {
-  open: boolean;
-  categories: CategoryOption[];
-  selectedId: string | null;
-  onClose: () => void;
-  onSelect: (categoryId: string) => void;
-}) {
-  const { palette } = useTheme();
-  return (
-    <Modal
-      visible={open}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
-    >
-      <View className="flex-1 justify-center bg-black/40 px-4 py-8">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close category dropdown"
-          onPress={onClose}
-          className="absolute inset-0"
-        />
-        <View
-          accessibilityViewIsModal
-          onStartShouldSetResponder={() => true}
-          className="w-full max-w-sm self-center overflow-hidden rounded-2xl border border-line bg-surface"
-          style={{ maxHeight: "80%" }}
-        >
-          <View className="flex-row items-center justify-between border-b border-line px-4 py-3.5">
-            <Text className="text-base font-semibold text-ink">Select category</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close category dropdown"
-              hitSlop={8}
-              onPress={onClose}
-              className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-muted"
-            >
-              <X size={18} color={palette.muted} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            style={{ flexGrow: 0, flexShrink: 1 }}
-            contentContainerStyle={{ paddingVertical: 4 }}
-            keyboardShouldPersistTaps="handled"
-            bounces={false}
-          >
-            {categories.map((category) => {
-              const active = selectedId === category.id;
-              return (
-                <Pressable
-                  key={category.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => onSelect(category.id)}
-                  className={`flex-row items-center gap-2.5 px-4 py-3 active:bg-surface-muted ${
-                    active ? "bg-accent-soft" : ""
-                  }`}
-                >
-                  <View
-                    className="h-2.5 w-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: category.colorHex }}
-                  />
-                  <Text
-                    className={`flex-1 text-sm ${
-                      active ? "font-semibold text-accent" : "font-medium text-ink"
-                    }`}
-                    numberOfLines={1}
-                  >
-                    {category.name}
-                  </Text>
-                  {active ? <Check size={16} color={palette.accent} strokeWidth={2.4} /> : null}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
   );
 }
