@@ -95,10 +95,25 @@ function RootNavigator() {
       >
         <Stack.Screen name="index" options={{ title: "Overview" }} />
         <Stack.Screen name="transactions" options={{ title: "Transactions" }} />
+        <Stack.Screen name="budgets" options={{ title: "Budgets" }} />
+        <Stack.Screen name="bills" options={{ title: "Bills" }} />
+        <Stack.Screen name="transfers" options={{ title: "Transfers" }} />
         <Stack.Screen name="settings/sync" options={{ title: "Sync" }} />
         <Stack.Screen
           name="transaction-form"
           options={{ title: "New transaction", presentation: "modal" }}
+        />
+        <Stack.Screen
+          name="budget-form"
+          options={{ title: "Budget", presentation: "modal" }}
+        />
+        <Stack.Screen
+          name="bill-form"
+          options={{ title: "Bill", presentation: "modal" }}
+        />
+        <Stack.Screen
+          name="transfer-form"
+          options={{ title: "Transfer", presentation: "modal" }}
         />
         <Stack.Screen
           name="account-form"

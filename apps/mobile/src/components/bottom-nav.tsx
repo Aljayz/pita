@@ -1,5 +1,5 @@
 import { usePathname, useRouter, type Href } from "expo-router";
-import { LayoutDashboard, ReceiptText, RefreshCw } from "lucide-react-native";
+import { CalendarClock, LayoutDashboard, PiggyBank, ReceiptText, RefreshCw } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../theme/theme";
@@ -11,6 +11,18 @@ const NAV_ITEMS = [
     label: "Ledger",
     icon: ReceiptText,
     matches: (path: string) => path.startsWith("/transactions"),
+  },
+  {
+    href: "/budgets",
+    label: "Budgets",
+    icon: PiggyBank,
+    matches: (path: string) => path.startsWith("/budgets"),
+  },
+  {
+    href: "/bills",
+    label: "Bills",
+    icon: CalendarClock,
+    matches: (path: string) => path.startsWith("/bills"),
   },
   {
     href: "/settings/sync",

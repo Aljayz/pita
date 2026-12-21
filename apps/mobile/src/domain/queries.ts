@@ -49,6 +49,8 @@ interface TransactionQueryRow {
   id: string;
   account_id: string;
   account_name: string;
+  transfer_peer_account_id: string | null;
+  transfer_group_id: string | null;
   category_id: string | null;
   category_name: string | null;
   category_color: string | null;
@@ -102,6 +104,8 @@ function mapTransaction(row: TransactionQueryRow): TransactionListItem {
     id: row.id,
     accountId: row.account_id,
     accountName: row.account_name,
+    transferPeerAccountId: row.transfer_peer_account_id,
+    transferGroupId: row.transfer_group_id,
     categoryId: row.category_id,
     categoryName: row.category_name,
     categoryColor: row.category_color,
@@ -230,7 +234,8 @@ export function listTransactionsPage(filters: TransactionFilters = {}): Transact
   }
 
   const rows = db.getAllSync<TransactionQueryRow>(
-    `SELECT t.id, t.account_id, a.name AS account_name, t.category_id,
+    `SELECT t.id, t.account_id, a.name AS account_name,
+            t.transfer_peer_account_id, t.transfer_group_id, t.category_id,
             c.name AS category_name, c.color_hex AS category_color,
             t.kind, t.amount_minor, t.currency_code, t.occurred_at,
             t.merchant, t.title, t.notes, t.tags, t.status,
@@ -256,7 +261,8 @@ export function listTransactionsPage(filters: TransactionFilters = {}): Transact
 export function getTransactionDetail(id: string): TransactionDetail | null {
   const db = getPitaDatabase();
   const row = db.getFirstSync<TransactionQueryRow>(
-    `SELECT t.id, t.account_id, a.name AS account_name, t.category_id,
+    `SELECT t.id, t.account_id, a.name AS account_name,
+            t.transfer_peer_account_id, t.transfer_group_id, t.category_id,
             c.name AS category_name, c.color_hex AS category_color,
             t.kind, t.amount_minor, t.currency_code, t.occurred_at,
             t.merchant, t.title, t.notes, t.tags, t.status,

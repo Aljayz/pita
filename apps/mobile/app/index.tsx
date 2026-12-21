@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   Calendar,
   Plus,
@@ -81,11 +82,18 @@ function AccountCard({ account }: { account: AccountSummary }) {
 function MiniTransactionRow({ transaction }: { transaction: TransactionListItem }) {
   const router = useRouter();
   const { palette } = useTheme();
-  const expense = transaction.kind === "expense";
+  const expense = transaction.kind === "expense" || transaction.kind === "transfer_out";
+  const isTransfer =
+    transaction.kind === "transfer_out" ||
+    transaction.kind === "transfer_in" ||
+    Boolean(transaction.transferGroupId);
   const accentColor = transaction.categoryColor ?? palette.muted;
+  const target = isTransfer && transaction.transferGroupId
+    ? (`/transfer-form?id=${transaction.transferGroupId}` as Href)
+    : (`/transaction-form?id=${transaction.id}` as Href);
   return (
     <Pressable
-      onPress={() => router.push(`/transaction-form?id=${transaction.id}` as Href)}
+      onPress={() => router.push(target)}
       className="flex-row items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 active:bg-surface-muted"
     >
       <View
@@ -103,7 +111,8 @@ function MiniTransactionRow({ transaction }: { transaction: TransactionListItem 
           {transaction.title}
         </Text>
         <Text className="text-xs text-muted" numberOfLines={1}>
-          {transaction.categoryName ?? "Uncategorized"} · {formatShortDate(transaction.occurredAt)}
+          {isTransfer ? "Transfer" : transaction.categoryName ?? "Uncategorized"} ·{" "}
+          {formatShortDate(transaction.occurredAt)}
           {transaction.receiptSha256 ? " · receipt" : ""}
         </Text>
       </View>
@@ -226,14 +235,22 @@ export default function HomeScreen() {
           </View>
         </Animated.View>
 
-        <View className="flex-row gap-3">
+        <View className="flex-row flex-wrap gap-2">
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/transaction-form" as Href)}
-            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 active:opacity-85"
+            className="min-w-[140px] flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 active:opacity-85"
           >
             <Plus size={18} color={palette.onAccent} strokeWidth={2.4} />
             <Text className="text-sm font-semibold text-accent-foreground">Add transaction</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/transfers" as Href)}
+            className="flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+          >
+            <ArrowLeftRight size={17} color={palette.accent} strokeWidth={2} />
+            <Text className="text-sm font-semibold text-ink">Transfers</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
