@@ -6,6 +6,7 @@ import { Image } from "expo-image";
 import {
   Camera,
   Check,
+  ChevronDown,
   CircleAlert,
   Plus,
   Trash2,
@@ -15,6 +16,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -139,6 +141,7 @@ export default function TransactionFormScreen() {
     initialDetail?.receiptSha256 ?? null,
   );
 
+  const [categorySelectOpen, setCategorySelectOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
@@ -172,6 +175,8 @@ export default function TransactionFormScreen() {
       ),
     [categories, kind],
   );
+  const selectedCategory =
+    eligibleCategories.find((category) => category.id === categoryId) ?? null;
 
   useEffect(() => {
     if (eligibleCategories.length === 0) {
@@ -491,17 +496,36 @@ export default function TransactionFormScreen() {
 
             <View className="gap-2">
               <SectionTitle>Category</SectionTitle>
-              <View className="flex-row flex-wrap gap-2">
-                {eligibleCategories.map((category) => (
-                  <ChoiceChip
-                    key={category.id}
-                    label={category.name}
-                    color={category.colorHex}
-                    active={categoryId === category.id}
-                    onPress={() => setCategoryId(category.id)}
-                  />
-                ))}
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Category: ${selectedCategory ? selectedCategory.name : "Select category"}`}
+                accessibilityState={{ expanded: categorySelectOpen }}
+                disabled={eligibleCategories.length === 0}
+                onPress={() => setCategorySelectOpen(true)}
+                className="flex-row items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 active:opacity-80 disabled:opacity-60"
+              >
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  {selectedCategory ? (
+                    <View
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: selectedCategory.colorHex }}
+                    />
+                  ) : null}
+                  <Text
+                    className={`flex-1 text-sm font-semibold ${
+                      selectedCategory ? "text-ink" : "text-muted"
+                    }`}
+                    numberOfLines={1}
+                  >
+                    {selectedCategory
+                      ? selectedCategory.name
+                      : eligibleCategories.length === 0
+                        ? "No categories"
+                        : "Select category"}
+                  </Text>
+                </View>
+                <ChevronDown size={16} color={palette.muted} />
+              </Pressable>
             </View>
 
             <View className="gap-2">
@@ -799,6 +823,105 @@ export default function TransactionFormScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </View>
+      <CategorySelectModal
+        open={categorySelectOpen}
+        categories={eligibleCategories}
+        selectedId={categoryId}
+        onClose={() => setCategorySelectOpen(false)}
+        onSelect={(nextCategoryId) => {
+          setCategoryId(nextCategoryId);
+          setCategorySelectOpen(false);
+        }}
+      />
     </>
+  );
+}
+
+function CategorySelectModal({
+  open,
+  categories,
+  selectedId,
+  onClose,
+  onSelect,
+}: {
+  open: boolean;
+  categories: CategoryOption[];
+  selectedId: string | null;
+  onClose: () => void;
+  onSelect: (categoryId: string) => void;
+}) {
+  const { palette } = useTheme();
+  return (
+    <Modal
+      visible={open}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View className="flex-1 justify-center bg-black/40 px-4 py-8">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close category dropdown"
+          onPress={onClose}
+          className="absolute inset-0"
+        />
+        <View
+          accessibilityViewIsModal
+          onStartShouldSetResponder={() => true}
+          className="w-full max-w-sm self-center overflow-hidden rounded-2xl border border-line bg-surface"
+          style={{ maxHeight: "80%" }}
+        >
+          <View className="flex-row items-center justify-between border-b border-line px-4 py-3.5">
+            <Text className="text-base font-semibold text-ink">Select category</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close category dropdown"
+              hitSlop={8}
+              onPress={onClose}
+              className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-muted"
+            >
+              <X size={18} color={palette.muted} />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ paddingVertical: 4 }}
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+          >
+            {categories.map((category) => {
+              const active = selectedId === category.id;
+              return (
+                <Pressable
+                  key={category.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => onSelect(category.id)}
+                  className={`flex-row items-center gap-2.5 px-4 py-3 active:bg-surface-muted ${
+                    active ? "bg-accent-soft" : ""
+                  }`}
+                >
+                  <View
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: category.colorHex }}
+                  />
+                  <Text
+                    className={`flex-1 text-sm ${
+                      active ? "font-semibold text-accent" : "font-medium text-ink"
+                    }`}
+                    numberOfLines={1}
+                  >
+                    {category.name}
+                  </Text>
+                  {active ? <Check size={16} color={palette.accent} strokeWidth={2.4} /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
