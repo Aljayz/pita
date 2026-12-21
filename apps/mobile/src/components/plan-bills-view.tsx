@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import {
   CalendarClock,
@@ -14,7 +14,7 @@ import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { formatMinor } from "@pita/shared-schema/currency";
 import { daysBetweenYmd, type ProjectedBillOccurrence } from "@pita/shared-schema/finance";
 import { plainError } from "@pita/ui-tokens";
-import { BottomNav } from "../src/components/bottom-nav";
+import { onLocalOutboxWrite } from "../db/mutations";
 import {
   deleteRecurringBill,
   findDuplicateBillPayments,
@@ -22,11 +22,11 @@ import {
   listUpcomingBillOccurrences,
   markBillPaid,
   setRecurringBillPaused,
-} from "../src/domain/bills";
-import { localYmd } from "../src/domain/queries";
-import type { DuplicateBillPayment, RecurringBillView } from "../src/domain/types";
-import { formatDueLabel } from "../src/lib/format";
-import { useTheme } from "../src/theme/theme";
+} from "../domain/bills";
+import { localYmd } from "../domain/queries";
+import type { DuplicateBillPayment, RecurringBillView } from "../domain/types";
+import { formatDueLabel } from "../lib/format";
+import { useTheme } from "../theme/theme";
 
 function cadenceText(bill: RecurringBillView): string {
   const unit =
@@ -172,7 +172,7 @@ function BillCard({
   );
 }
 
-export default function BillsScreen() {
+export function BillsView() {
   const router = useRouter();
   const { palette } = useTheme();
   const [bills, setBills] = useState<RecurringBillView[]>(() => {
@@ -215,6 +215,14 @@ export default function BillsScreen() {
     useCallback(() => {
       load();
     }, [load]),
+  );
+
+  useEffect(
+    () =>
+      onLocalOutboxWrite(() => {
+        load();
+      }),
+    [load],
   );
 
   const handleMarkPaid = useCallback(
@@ -285,19 +293,16 @@ export default function BillsScreen() {
   );
 
   return (
-    <View className="flex-1 bg-canvas">
+    <View className="flex-1">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingBottom: 28, gap: 16 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 28, gap: 16 }}
         contentInsetAdjustmentBehavior="automatic"
       >
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Text className="text-xl font-semibold tracking-tight text-ink">Bills</Text>
-            <Text className="mt-0.5 text-xs leading-4 text-muted">
-              Track recurring bills, pause them, or mark the next due date paid.
-            </Text>
-          </View>
+        <View className="flex-row items-center justify-between gap-3">
+          <Text className="flex-1 text-xs leading-4 text-muted">
+            Track recurring bills, pause them, or mark the next due date paid.
+          </Text>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/bill-form" as Href)}
@@ -417,7 +422,6 @@ export default function BillsScreen() {
           )}
         </View>
       </ScrollView>
-      <BottomNav />
     </View>
   );
 }

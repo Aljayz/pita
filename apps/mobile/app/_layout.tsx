@@ -103,12 +103,12 @@ function RootNavigator() {
           options={{ title: "Ledger", headerRight: () => <SettingsGearButton /> }}
         />
         <Stack.Screen
-          name="budgets"
-          options={{ title: "Budgets", headerRight: () => <SettingsGearButton /> }}
+          name="accounts"
+          options={{ title: "Accounts", headerRight: () => <SettingsGearButton /> }}
         />
         <Stack.Screen
-          name="bills"
-          options={{ title: "Bills", headerRight: () => <SettingsGearButton /> }}
+          name="plan"
+          options={{ title: "Plan", headerRight: () => <SettingsGearButton /> }}
         />
         <Stack.Screen name="transfers" options={{ title: "Transfers" }} />
         <Stack.Screen name="settings/sync" options={{ title: "Settings" }} />

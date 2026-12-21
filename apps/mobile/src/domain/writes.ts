@@ -410,6 +410,179 @@ export interface AccountMutationResult {
   hlc: string;
 }
 
+export interface AccountUpdateInput {
+  accountId: string;
+  institutionName: string;
+  institutionKind: NewAccountInput["institutionKind"];
+  accountName: string;
+  accountType: NewAccountInput["accountType"];
+  currencyCode: string;
+  openingBalanceMinor: number;
+  includeInNetWorth: boolean;
+}
+
+interface ExistingAccountRow {
+  id: string;
+  institution_id: string;
+  account_name: string;
+  account_number_last4: string | null;
+  account_type: string;
+  currency_code: string;
+  opening_balance_minor: number;
+  opening_balance_date: number;
+  credit_limit_minor: number | null;
+  include_in_net_worth: number;
+  sort_order: number;
+  account_notes: string | null;
+  institution_name: string;
+  institution_short_name: string | null;
+  institution_kind: string;
+  brand_color: string | null;
+  logo_mode: string;
+  logo_url: string | null;
+  logo_media_sha256: string | null;
+  is_archived: number;
+}
+
+/** Update account and institution fields, writing only changed columns. */
+export async function updateAccount(
+  input: AccountUpdateInput,
+): Promise<{ institutionId: string; accountId: string; hlc: string }> {
+  const ctx = await getLocalWriteContext();
+  const existing = ctx.db.getFirstSync<ExistingAccountRow>(
+    `SELECT a.id, a.institution_id, a.name AS account_name, a.account_number_last4,
+            a.account_type, a.currency_code, a.opening_balance_minor,
+            a.opening_balance_date, a.credit_limit_minor, a.include_in_net_worth,
+            a.sort_order, a.notes AS account_notes,
+            i.name AS institution_name, i.short_name AS institution_short_name,
+            i.kind AS institution_kind, i.brand_color, i.logo_mode, i.logo_url,
+            i.logo_media_sha256, i.is_archived
+     FROM accounts a
+     JOIN institutions i ON i.id = a.institution_id
+     WHERE a.id = ? AND a.deleted_at IS NULL AND i.deleted_at IS NULL`,
+    [input.accountId],
+  );
+  if (!existing) {
+    throw new Error("Account not found.");
+  }
+
+  const institutionName = input.institutionName.trim();
+  const accountName = input.accountName.trim();
+  const currencyCode = input.currencyCode.trim().toUpperCase();
+  const includeInNetWorth = input.includeInNetWorth ? 1 : 0;
+
+  const parsedInstitution = institutionSchema.safeParse({
+    id: existing.institution_id,
+    name: institutionName,
+    shortName: existing.institution_short_name,
+    kind: input.institutionKind,
+    brandColor: existing.brand_color,
+    logoMode: existing.logo_mode,
+    logoUrl: existing.logo_url,
+    logoMediaSha256: existing.logo_media_sha256,
+    isArchived: Number(existing.is_archived),
+    updatedHlc: VALIDATION_HLC,
+    deletedAt: null,
+  });
+  if (!parsedInstitution.success) {
+    throw new Error(parsedInstitution.error.issues[0]?.message ?? "Invalid institution.");
+  }
+  const parsedAccount = accountSchema.safeParse({
+    id: existing.id,
+    institutionId: existing.institution_id,
+    name: accountName,
+    accountNumberLast4: existing.account_number_last4,
+    accountType: input.accountType,
+    currencyCode,
+    openingBalanceMinor: input.openingBalanceMinor,
+    openingBalanceDate: Number(existing.opening_balance_date),
+    creditLimitMinor: existing.credit_limit_minor,
+    includeInNetWorth,
+    sortOrder: Number(existing.sort_order),
+    notes: existing.account_notes,
+    updatedHlc: VALIDATION_HLC,
+    deletedAt: null,
+  });
+  if (!parsedAccount.success) {
+    const issue = parsedAccount.error.issues[0];
+    const where = issue?.path.length ? ` (${issue.path.join(".")})` : "";
+    throw new Error(`${issue?.message ?? "Invalid account."}${where}`);
+  }
+
+  const institutionChanges: Record<string, SqlScalar> = {};
+  if (existing.institution_name !== institutionName) {
+    institutionChanges.name = institutionName;
+  }
+  if (existing.institution_kind !== input.institutionKind) {
+    institutionChanges.kind = input.institutionKind;
+  }
+  const accountChanges: Record<string, SqlScalar> = {};
+  if (existing.account_name !== accountName) {
+    accountChanges.name = accountName;
+  }
+  if (existing.account_type !== input.accountType) {
+    accountChanges.account_type = input.accountType;
+  }
+  if (existing.currency_code !== currencyCode) {
+    accountChanges.currency_code = currencyCode;
+  }
+  if (Number(existing.opening_balance_minor) !== input.openingBalanceMinor) {
+    accountChanges.opening_balance_minor = input.openingBalanceMinor;
+  }
+  if (Number(existing.include_in_net_worth) !== includeInNetWorth) {
+    accountChanges.include_in_net_worth = includeInNetWorth;
+  }
+
+  const hlc = await ctx.session.transaction(async () => {
+    let latest = "";
+    if (Object.keys(institutionChanges).length > 0) {
+      const record = await updateLocalRow(
+        ctx.session,
+        ctx.clock,
+        "institutions",
+        existing.institution_id,
+        institutionChanges,
+      );
+      latest = record.hlc;
+    }
+    if (Object.keys(accountChanges).length > 0) {
+      const record = await updateLocalRow(
+        ctx.session,
+        ctx.clock,
+        "accounts",
+        existing.id,
+        accountChanges,
+      );
+      latest = record.hlc;
+    }
+    if (!latest) {
+      const row = ctx.db.getFirstSync<{ updated_hlc: string }>(
+        "SELECT updated_hlc FROM accounts WHERE id = ?",
+        [existing.id],
+      );
+      latest = row?.updated_hlc ?? "";
+    }
+    return latest;
+  });
+  return { institutionId: existing.institution_id, accountId: existing.id, hlc };
+}
+
+/** Soft delete an account. Its transactions stay in the ledger. */
+export async function removeAccount(
+  accountId: string,
+): Promise<{ accountId: string; hlc: string }> {
+  const ctx = await getLocalWriteContext();
+  const existing = ctx.db.getFirstSync<{ id: string }>(
+    "SELECT id FROM accounts WHERE id = ? AND deleted_at IS NULL",
+    [accountId],
+  );
+  if (!existing) {
+    throw new Error("Account not found.");
+  }
+  const record = await deleteLocalRow(ctx.session, ctx.clock, "accounts", accountId, Date.now());
+  return { accountId, hlc: record.hlc };
+}
+
 export async function createAccount(input: NewAccountInput): Promise<AccountMutationResult> {
   const ctx = await getLocalWriteContext();
   const institutionId = generateUuidV7();

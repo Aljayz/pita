@@ -1,15 +1,15 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { CircleAlert, Pencil, PiggyBank, Plus, Trash2 } from "lucide-react-native";
 import { Alert, Pressable, ScrollView, Text, View } from "react-native";
 import { computeBudgetEnvelope, type BudgetEnvelopeStatus } from "@pita/shared-schema/finance";
 import { formatMinor } from "@pita/shared-schema/currency";
 import { plainError } from "@pita/ui-tokens";
-import { BottomNav } from "../src/components/bottom-nav";
-import { budgetPeriodTitle } from "../src/domain/budget-periods";
-import { deleteBudget, listBudgets } from "../src/domain/budgets";
-import type { BudgetAllocationView, BudgetView } from "../src/domain/types";
-import { useTheme } from "../src/theme/theme";
+import { onLocalOutboxWrite } from "../db/mutations";
+import { budgetPeriodTitle } from "../domain/budget-periods";
+import { deleteBudget, listBudgets } from "../domain/budgets";
+import type { BudgetAllocationView, BudgetView } from "../domain/types";
+import { useTheme } from "../theme/theme";
 
 const STATUS_LABEL: Record<BudgetEnvelopeStatus, string> = {
   healthy: "On track",
@@ -191,7 +191,7 @@ function BudgetCard({
   );
 }
 
-export default function BudgetsScreen() {
+export function BudgetsView() {
   const router = useRouter();
   const { palette } = useTheme();
   const [budgets, setBudgets] = useState<BudgetView[]>(() => {
@@ -217,6 +217,16 @@ export default function BudgetsScreen() {
     useCallback(() => {
       load();
     }, [load]),
+  );
+
+  // Refresh when bills are marked paid or other local writes commit, so
+  // spending in matching categories updates immediately.
+  useEffect(
+    () =>
+      onLocalOutboxWrite(() => {
+        load();
+      }),
+    [load],
   );
 
   const handleDelete = useCallback(
@@ -249,19 +259,16 @@ export default function BudgetsScreen() {
   );
 
   return (
-    <View className="flex-1 bg-canvas">
+    <View className="flex-1">
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 20, paddingBottom: 28, gap: 16 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 28, gap: 16 }}
         contentInsetAdjustmentBehavior="automatic"
       >
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="min-w-0 flex-1">
-            <Text className="text-xl font-semibold tracking-tight text-ink">Budgets</Text>
-            <Text className="mt-0.5 text-xs leading-4 text-muted">
-              Set category limits and track spending for each period.
-            </Text>
-          </View>
+        <View className="flex-row items-center justify-between gap-3">
+          <Text className="flex-1 text-xs leading-4 text-muted">
+            Set category limits and track spending for each period.
+          </Text>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/budget-form" as Href)}
@@ -313,7 +320,6 @@ export default function BudgetsScreen() {
           </View>
         )}
       </ScrollView>
-      <BottomNav />
     </View>
   );
 }

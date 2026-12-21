@@ -196,6 +196,10 @@ export function listAccounts(): AccountSummary[] {
   return rows.map(mapAccount);
 }
 
+export function getAccount(id: string): AccountSummary | null {
+  return listAccounts().find((account) => account.id === id) ?? null;
+}
+
 export function getAccountCurrency(accountId: string): string | null {
   const db = getPitaDatabase();
   const row = db.getFirstSync<{ currency_code: string }>(
