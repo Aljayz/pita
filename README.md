@@ -123,3 +123,7 @@ pnpm test
 ```
 
 Keep changes focused, avoid committing secrets or generated build files, and use clear Conventional Commit messages without AI attribution trailers.
+
+## License
+
+Pita is released under the [MIT License](LICENSE). Copyright (c) 2026 Aljayz.
