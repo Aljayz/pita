@@ -238,6 +238,11 @@ export default function TransactionsScreen() {
     [router],
   );
 
+  const openNewTransaction = useCallback(() => {
+    const query = categoryFilter ? `?categoryId=${encodeURIComponent(categoryFilter)}` : "";
+    router.push(`/transaction-form${query}` as Href);
+  }, [categoryFilter, router]);
+
   const handleDelete = useCallback(
     (item: TransactionListItem) => {
       Alert.alert(
@@ -317,7 +322,7 @@ export default function TransactionsScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New transaction"
-            onPress={() => router.push("/transaction-form" as Href)}
+            onPress={openNewTransaction}
             className="flex-row items-center gap-1 rounded-xl bg-accent px-3 py-2.5 active:opacity-85"
           >
             <Plus size={17} color={palette.onAccent} strokeWidth={2.4} />
@@ -401,11 +406,7 @@ export default function TransactionsScreen() {
                 label: category.name,
                 color: category.colorHex,
               }))}
-              onChange={(next) =>
-                setCategoryFilter((current) =>
-                  next !== null && current === next ? null : next,
-                )
-              }
+              onChange={setCategoryFilter}
               allOptionLabel="All categories"
               searchable={categories.length > 6}
               className="min-w-0 flex-1"
@@ -471,7 +472,7 @@ export default function TransactionsScreen() {
                 </Pressable>
               ) : (
                 <Pressable
-                  onPress={() => router.push("/transaction-form" as Href)}
+                  onPress={openNewTransaction}
                   className="mt-2 flex-row items-center gap-1.5 rounded-lg bg-accent px-4 py-2 active:opacity-85"
                 >
                   <Plus size={16} color={palette.onAccent} />
