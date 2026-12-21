@@ -4,7 +4,8 @@
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
-    "start": "expo start --host lan",
+    "start": "bash ./scripts/start-metro.sh lan",
+    "start:usb": "bash ./scripts/start-metro.sh usb",
     "start:lan": "bash ./scripts/start-metro.sh lan",
     "start:tailscale": "bash ./scripts/start-metro.sh tailscale",
     "start:wireless": "bash ./scripts/start-metro.sh",
@@ -13,13 +14,11 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "development:android": "npx --yes eas-cli@latest build --platform android --profile development",
-    "development:ios": "npx --yes eas-cli@latest build --platform ios --profile development",
+    "development:android": "bash ./scripts/build-android-dev.sh",
+    "dev:android": "bash ./scripts/dev-android.sh",
+    "serve:apk": "python3 ./scripts/serve-apk.py",
     "release:android:apk:local": "bash ./scripts/build-android-release.sh apk",
-    "release:android:aab:local": "bash ./scripts/build-android-release.sh aab",
-    "release:android:apk": "npx --yes eas-cli@latest build --platform android --profile preview --non-interactive",
-    "release:android:aab": "npx --yes eas-cli@latest build --platform android --profile production --non-interactive",
-    "release:ios": "npx --yes eas-cli@latest build --platform ios --profile production --non-interactive"
+    "release:android:aab:local": "bash ./scripts/build-android-release.sh aab"
   },
   "dependencies": {
     "@pita/shared-schema": "workspace:*",
@@ -48,7 +47,7 @@
     "expo-status-bar": "58.0.6",
     "expo-system-ui": "58.0.7",
     "expo-task-manager": "58.0.16",
-    "lucide-react-native": "1.90.0",
+    "lucide-react-native": "1.91.0",
     "nativewind": "4.2.7",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -69,7 +68,7 @@
     "@types/node": "22.20.8",
     "@types/react": "19.3.3",
     "babel-plugin-inline-import": "3.0.0",
-    "babel-preset-expo": "58.0.29",
+    "babel-preset-expo": "58.0.31",
     "tailwindcss": "3.4.19",
     "typescript": "~6.0.3",
     "vitest": "5.1.2"

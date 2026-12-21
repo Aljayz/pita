@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Start Metro for a development build over a wireless link.
+# Start Metro for a development build over USB, local network, or Tailscale.
 #
 # Usage:
-#   ./scripts/start-metro.sh [lan|tailscale|<host>] [extra expo start flags...]
+#   ./scripts/start-metro.sh [usb|lan|tailscale|<host>] [extra expo start flags...]
 #
+#   usb        Forward port 8081 over USB with adb reverse; use localhost.
 #   lan        Use the local network address (default).
 #   tailscale  Use this machine's Tailscale IPv4 address.
 #   <host>     Use the given IPv4 address or hostname.
@@ -31,7 +32,28 @@ for arg in "$@"; do
   prev="$arg"
 done
 
+host_flag="lan"
+
 case "$mode" in
+  usb)
+    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+    adb="$sdk/platform-tools/adb"
+    if [ ! -x "$adb" ]; then
+      adb="$(command -v adb || true)"
+    fi
+    if [ -z "$adb" ] || [ ! -x "$adb" ]; then
+      echo "adb not found. Install Android platform-tools or set ANDROID_HOME." >&2
+      exit 1
+    fi
+    if ! "$adb" reverse "tcp:$port" "tcp:$port" >/dev/null; then
+      echo "adb reverse failed. Connect the phone over USB and enable USB debugging." >&2
+      exit 1
+    fi
+    unset REACT_NATIVE_PACKAGER_HOSTNAME || true
+    host_flag="localhost"
+    echo "Metro host: localhost over USB (adb reverse tcp:$port tcp:$port)"
+    echo "Connect the phone to http://localhost:$port"
+    ;;
   lan|local)
     unset REACT_NATIVE_PACKAGER_HOSTNAME || true
     echo "Metro host: local network address (shown by Expo)"
@@ -57,4 +79,4 @@ case "$mode" in
     ;;
 esac
 
-exec pnpm exec expo start --dev-client --host lan "$@"
+exec pnpm exec expo start --dev-client --host "$host_flag" "$@"

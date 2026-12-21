@@ -58,32 +58,43 @@ pnpm install
 
 ### Mobile
 
-Start the Expo development server over your local network (Wi-Fi):
+The Android development build is one debug APK. It connects to Metro over USB, the local network, or Tailscale. Pick the link you want when Metro starts:
+
+```bash
+pnpm dev:android                 # build the APK, install over USB if connected, then start Metro (USB when attached, else LAN)
+pnpm dev:android usb             # force the USB link
+pnpm dev:android lan             # force the local network (Wi-Fi)
+pnpm dev:android tailscale       # force Tailscale
+```
+
+To start Metro only, after the app is installed:
+
+```bash
+pnpm --filter @pita/mobile start:usb        # USB link (adb reverse tcp:8081 tcp:8081, connects to localhost)
+pnpm --filter @pita/mobile start:lan        # local network (Wi-Fi)
+pnpm --filter @pita/mobile start:tailscale  # Tailscale
+```
+
+For the plain local network link:
 
 ```bash
 pnpm --filter @pita/mobile start:lan
 ```
 
-Start Metro so a phone on the same Tailscale tailnet can reach it:
-
-```bash
-pnpm --filter @pita/mobile start:tailscale
-```
-
-This sets `REACT_NATIVE_PACKAGER_HOSTNAME` to the machine's Tailscale IPv4 address (for example `100.x.x.x`) and keeps Metro listening on all interfaces. To use a specific address or hostname, run:
+For Tailscale, the script sets `REACT_NATIVE_PACKAGER_HOSTNAME` to the machine's Tailscale IPv4 address (for example `100.x.x.x`) and keeps Metro listening on all interfaces. To use a specific address or hostname, run:
 
 ```bash
 pnpm --filter @pita/mobile start:wireless -- 192.168.1.50
 ```
 
-`start` is an alias for `start:lan`. In every wireless mode, Expo starts Metro in development-build mode (`--dev-client`) and listens on port `8081`.
+`start` is an alias for `start:lan`. In every mode, Expo starts Metro in development-build mode (`--dev-client`) and listens on port `8081`.
 
 To connect a physical phone:
 
-1. Build and install the development build once: `pnpm --filter @pita/mobile android` over USB, `pnpm --filter @pita/mobile ios`, or an EAS development build with `pnpm development:android` or `pnpm development:ios`. Rebuild the app after `expo-dev-client` is added or changed.
-2. Put the phone on the same Wi-Fi network, or connect both devices to Tailscale.
-3. Start Metro with `start:lan` or `start:tailscale`.
-4. Open the development build on the phone. Enter the URL shown by Expo or the script (`http://<ip>:8081`), or scan the QR code. For Tailscale, use the printed Tailscale URL.
+1. Build and install the development build once: `pnpm development:android` for Android (local Gradle debug build), or `pnpm --filter @pita/mobile ios` on macOS for iOS. `pnpm development:android` installs the APK when a phone is connected over USB (or pass `x86_64` to build for an emulator). Rebuild the app after `expo-dev-client` is added or changed.
+2. Choose one link: connect the phone over USB with USB debugging on (`adb reverse` forwards port 8081, so the phone uses `http://localhost:8081`), put the phone on the same Wi-Fi network, or connect both devices to Tailscale.
+3. Start Metro with `start:usb`, `start:lan`, or `start:tailscale`, or run `pnpm dev:android <mode>` to build, install, and start Metro in one step.
+4. Open the development build on the phone. Enter the URL shown by Expo or the script (`http://localhost:8081` over USB, `http://<ip>:8081` over LAN or Tailscale), or scan the QR code.
 
 If the phone cannot connect, allow TCP port `8081` through the host firewall (for example `ufw allow 8081/tcp`, or allow it on the `tailscale0` interface).
 
@@ -147,8 +158,9 @@ Do not commit `.env` files or secrets.
 | `pnpm typecheck` | Run TypeScript checks across all workspaces. |
 | `pnpm test` | Run unit tests in workspaces that define them. |
 | `pnpm build` | Run available workspace builds, including the desktop frontend. |
-| `pnpm development:android` | Build an EAS development client for Android (development profile). |
-| `pnpm development:ios` | Build an EAS development client for iOS (development profile). |
+| `pnpm development:android` | Build a local Android development client (debug APK). |
+| `pnpm dev:android` | Build and install the Android dev build, then start Metro (`usb`, `lan`, or `tailscale`; default picks USB when attached, else LAN). |
+| `pnpm --filter @pita/mobile serve:apk` | Serve the debug APK over HTTP (port `8090`) so a phone browser can download it. |
 | `pnpm release:desktop` | Build the desktop app with Tauri. |
 | `pnpm release:android:apk` | Build a local Android release APK. |
 | `pnpm release:android:aab` | Build a local Android release AAB. |

@@ -13,7 +13,7 @@
     "test": "pnpm -r --if-present run test",
     "build": "pnpm -r --if-present run build",
     "development:android": "pnpm --filter @pita/mobile development:android",
-    "development:ios": "pnpm --filter @pita/mobile development:ios",
+    "dev:android": "pnpm --filter @pita/mobile dev:android",
     "release:desktop": "pnpm --filter @pita/desktop release:build",
     "release:android:apk": "pnpm --filter @pita/mobile release:android:apk:local",
     "release:android:aab": "pnpm --filter @pita/mobile release:android:aab:local",

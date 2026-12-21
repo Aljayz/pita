@@ -2,7 +2,7 @@
  * Expo config plugin: enforce release hardening for generated Android projects.
  *
  * Keeps R8 minification, resource shrinking, and SQLCipher (with FTS) enabled
- * after every prebuild so EAS and local Gradle release builds stay encrypted
+ * after every prebuild so local Gradle release builds stay encrypted
  * at rest and obfuscated.
  */
 const { withGradleProperties } = require("expo/config-plugins");
