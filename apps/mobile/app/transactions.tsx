@@ -47,6 +47,7 @@ import type {
   TransactionPage,
 } from "../src/domain/types";
 import { formatShortDate } from "../src/lib/format";
+import { useTheme } from "../src/theme/theme";
 
 const PAGE_SIZE = 25;
 const ROW_HEIGHT = 82;
@@ -62,8 +63,9 @@ function LedgerRow({
   onEdit: (item: TransactionListItem) => void;
   onDelete: (item: TransactionListItem) => void;
 }) {
+  const { palette } = useTheme();
   const expense = item.kind === "expense" || item.kind === "transfer_out";
-  const accentColor = item.categoryColor ?? "#5B6B63";
+  const accentColor = item.categoryColor ?? palette.muted;
   return (
     <View style={{ height: ROW_HEIGHT }} className="flex-row items-center border-b border-line bg-surface pr-2">
       <Pressable
@@ -90,7 +92,7 @@ function LedgerRow({
           <View className="mt-0.5 flex-row items-center gap-1.5">
             {item.receiptSha256 ? (
               <View className="flex-row items-center gap-1 rounded bg-info-soft px-1.5 py-0.5">
-                <Camera size={10} color="#1F5F86" />
+                <Camera size={10} color={palette.info} />
                 <Text className="text-[10px] font-medium text-info">Receipt</Text>
               </View>
             ) : null}
@@ -124,7 +126,7 @@ function LedgerRow({
         onPress={() => onDelete(item)}
         className="h-9 w-9 items-center justify-center rounded-lg active:bg-negative-soft"
       >
-        <Trash2 size={16} color="#B23A2B" strokeWidth={1.9} />
+        <Trash2 size={16} color={palette.negative} strokeWidth={1.9} />
       </Pressable>
     </View>
   );
@@ -132,6 +134,7 @@ function LedgerRow({
 
 export default function TransactionsScreen() {
   const router = useRouter();
+  const { palette } = useTheme();
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [direction, setDirection] = useState<TransactionDirectionFilter>("all");
@@ -267,6 +270,11 @@ export default function TransactionsScreen() {
     [router],
   );
 
+  const openNewTransaction = useCallback(() => {
+    const query = categoryFilter ? `?categoryId=${encodeURIComponent(categoryFilter)}` : "";
+    router.push(`/transaction-form${query}` as Href);
+  }, [categoryFilter, router]);
+
   const handleDelete = useCallback(
     (item: TransactionListItem) => {
       Alert.alert(
@@ -323,12 +331,12 @@ export default function TransactionsScreen() {
       <View className="gap-3 border-b border-line bg-canvas px-4 pb-3 pt-3">
         <View className="flex-row items-center gap-2">
           <View className="flex-1 flex-row items-center gap-2 rounded-xl border border-line bg-surface px-3">
-            <Search size={17} color="#5B6B63" />
+            <Search size={17} color={palette.muted} />
             <TextInput
               value={search}
               onChangeText={setSearch}
               placeholder="Search title, merchant, tag or note"
-              placeholderTextColor="#7B8A83"
+              placeholderTextColor={palette.muted}
               returnKeyType="search"
               className="flex-1 py-2.5 text-sm text-ink"
               accessibilityLabel="Search transactions"
@@ -339,17 +347,17 @@ export default function TransactionsScreen() {
                 hitSlop={8}
                 onPress={() => setSearch("")}
               >
-                <X size={16} color="#5B6B63" />
+                <X size={16} color={palette.muted} />
               </Pressable>
             ) : null}
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="New transaction"
-            onPress={() => router.push("/transaction-form" as Href)}
+            onPress={openNewTransaction}
             className="flex-row items-center gap-1 rounded-xl bg-accent px-3 py-2.5 active:opacity-85"
           >
-            <Plus size={17} color="#FFFFFF" strokeWidth={2.4} />
+            <Plus size={17} color={palette.onAccent} strokeWidth={2.4} />
             <Text className="text-sm font-semibold text-accent-foreground">New</Text>
           </Pressable>
         </View>
@@ -369,7 +377,7 @@ export default function TransactionsScreen() {
               >
                 <Text
                   className={`text-xs font-semibold ${
-                    active ? "text-white" : "text-muted"
+                    active ? "text-canvas" : "text-muted"
                   }`}
                 >
                   {option === "all" ? "All" : option === "expense" ? "Expense" : "Income"}
@@ -382,7 +390,7 @@ export default function TransactionsScreen() {
               onPress={clearFilters}
               className="ml-auto flex-row items-center gap-1 py-1 active:opacity-70"
             >
-              <X size={13} color="#0E6B4E" />
+              <X size={13} color={palette.accent} />
               <Text className="text-xs font-semibold text-accent">Clear filters</Text>
             </Pressable>
           ) : (
@@ -437,7 +445,7 @@ export default function TransactionsScreen() {
               <View className="min-w-0 flex-1 flex-row items-center gap-2">
                 <SlidersHorizontal
                   size={15}
-                  color={activeCategory ? "#0E6B4E" : "#5B6B63"}
+                  color={activeCategory ? palette.accent : palette.muted}
                 />
                 {activeCategory ? (
                   <View
@@ -454,7 +462,7 @@ export default function TransactionsScreen() {
                   {activeCategory ? activeCategory.name : "All categories"}
                 </Text>
               </View>
-              <ChevronDown size={16} color={activeCategory ? "#0E6B4E" : "#5B6B63"} />
+              <ChevronDown size={16} color={activeCategory ? palette.accent : palette.muted} />
             </Pressable>
           </View>
         ) : null}
@@ -462,7 +470,7 @@ export default function TransactionsScreen() {
 
       {error ? (
         <View className="mx-4 mt-3 flex-row items-center gap-2 rounded-lg bg-negative-soft px-3 py-2">
-          <CircleAlert size={15} color="#B23A2B" />
+          <CircleAlert size={15} color={palette.negative} />
           <Text selectable className="flex-1 text-xs text-negative">
             {error}
           </Text>
@@ -489,7 +497,7 @@ export default function TransactionsScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View className="items-center py-4">
-                <ActivityIndicator color="#0E6B4E" />
+                <ActivityIndicator color={palette.accent} />
               </View>
             ) : page.rows.length > 0 && !page.hasMore ? (
               <Text className="py-4 text-center text-xs text-muted">End of ledger</Text>
@@ -498,7 +506,7 @@ export default function TransactionsScreen() {
           ListEmptyComponent={
             <View className="items-center gap-2 px-6 py-14">
               <View className="h-12 w-12 items-center justify-center rounded-xl bg-surface-muted">
-                <Search size={22} color="#5B6B63" />
+                <Search size={22} color={palette.muted} />
               </View>
               <Text className="text-base font-semibold text-ink">
                 {hasFilters ? "No matching transactions" : "No transactions yet"}
@@ -517,10 +525,10 @@ export default function TransactionsScreen() {
                 </Pressable>
               ) : (
                 <Pressable
-                  onPress={() => router.push("/transaction-form" as Href)}
+                  onPress={openNewTransaction}
                   className="mt-2 flex-row items-center gap-1.5 rounded-lg bg-accent px-4 py-2 active:opacity-85"
                 >
-                  <Plus size={16} color="#FFFFFF" />
+                  <Plus size={16} color={palette.onAccent} />
                   <Text className="text-sm font-semibold text-accent-foreground">
                     New transaction
                   </Text>
@@ -558,6 +566,7 @@ function CategoryFilterModal({
   onClose: () => void;
   onSelect: (categoryId: string | null) => void;
 }) {
+  const { palette } = useTheme();
   const selectedCategory = categories.find((category) => category.id === selectedId);
   return (
     <Modal
@@ -596,7 +605,7 @@ function CategoryFilterModal({
               onPress={onClose}
               className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-muted"
             >
-              <X size={18} color="#5B6B63" />
+              <X size={18} color={palette.muted} />
             </Pressable>
           </View>
 
@@ -658,6 +667,7 @@ function CategoryMenuRow({
   active: boolean;
   onPress: () => void;
 }) {
+  const { palette } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
@@ -670,15 +680,17 @@ function CategoryMenuRow({
       {color ? (
         <View className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
       ) : (
-        <View className="h-2.5 w-2.5 shrink-0 rounded-full border border-muted/50" />
+        <View className="h-2.5 w-2.5 shrink-0 rounded-full border border-line bg-surface-muted" />
       )}
       <Text
-        className={`flex-1 text-sm ${active ? "font-semibold text-accent" : "font-medium text-ink"}`}
+        className={`flex-1 text-sm ${
+          active ? "font-semibold text-accent" : "font-medium text-ink"
+        }`}
         numberOfLines={1}
       >
         {label}
       </Text>
-      {active ? <Check size={16} color="#0E6B4E" strokeWidth={2.4} /> : null}
+      {active ? <Check size={16} color={palette.accent} strokeWidth={2.4} /> : null}
     </Pressable>
   );
 }

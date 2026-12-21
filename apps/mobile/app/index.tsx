@@ -21,6 +21,7 @@ import { BottomNav } from "../src/components/bottom-nav";
 import { getDashboardData } from "../src/domain/queries";
 import type { AccountSummary, DashboardData, TransactionListItem } from "../src/domain/types";
 import { formatDueLabel, formatShortDate, formatSyncTime } from "../src/lib/format";
+import { useTheme } from "../src/theme/theme";
 import {
   getLiveSyncSnapshot,
   subscribeLiveSync,
@@ -79,7 +80,9 @@ function AccountCard({ account }: { account: AccountSummary }) {
 
 function MiniTransactionRow({ transaction }: { transaction: TransactionListItem }) {
   const router = useRouter();
+  const { palette } = useTheme();
   const expense = transaction.kind === "expense";
+  const accentColor = transaction.categoryColor ?? palette.muted;
   return (
     <Pressable
       onPress={() => router.push(`/transaction-form?id=${transaction.id}` as Href)}
@@ -87,12 +90,12 @@ function MiniTransactionRow({ transaction }: { transaction: TransactionListItem 
     >
       <View
         className="h-8 w-8 items-center justify-center rounded-md"
-        style={{ backgroundColor: `${transaction.categoryColor ?? "#5B6B63"}1F` }}
+        style={{ backgroundColor: `${accentColor}1F` }}
       >
         {expense ? (
-          <ArrowUpRight size={16} color={transaction.categoryColor ?? "#5B6B63"} />
+          <ArrowUpRight size={16} color={accentColor} />
         ) : (
-          <ArrowDownLeft size={16} color={transaction.categoryColor ?? "#1D7A46"} />
+          <ArrowDownLeft size={16} color={transaction.categoryColor ?? palette.positive} />
         )}
       </View>
       <View className="flex-1">
@@ -117,6 +120,7 @@ function MiniTransactionRow({ transaction }: { transaction: TransactionListItem 
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { palette } = useTheme();
   const [data, setData] = useState<DashboardData | null>(() => {
     try {
       return getDashboardData();
@@ -179,7 +183,7 @@ export default function HomeScreen() {
       >
         <Animated.View entering={FadeIn.duration(220)}>
           <View className="overflow-hidden rounded-2xl bg-accent p-5">
-            <Text className="text-xs font-medium text-accent-foreground/75">
+            <Text className="text-xs font-medium text-accent-foreground">
               Net worth · estimated in {data.baseCurrency}
             </Text>
             <Text
@@ -190,8 +194,8 @@ export default function HomeScreen() {
               {formatMinor(data.netWorthBaseMinor, data.baseCurrency)}
             </Text>
             <View className="mt-4 flex-row gap-3">
-              <View className="flex-1 rounded-xl bg-white/10 p-3">
-                <Text className="text-[11px] font-medium text-accent-foreground/75">
+              <View className="flex-1 rounded-xl bg-accent-foreground/10 p-3">
+                <Text className="text-[11px] font-medium text-accent-foreground">
                   Spent this month
                 </Text>
                 <Text
@@ -202,8 +206,8 @@ export default function HomeScreen() {
                   {formatMinor(data.monthSpentBaseMinor, data.baseCurrency)}
                 </Text>
               </View>
-              <View className="flex-1 rounded-xl bg-white/10 p-3">
-                <Text className="text-[11px] font-medium text-accent-foreground/75">
+              <View className="flex-1 rounded-xl bg-accent-foreground/10 p-3">
+                <Text className="text-[11px] font-medium text-accent-foreground">
                   Income this month
                 </Text>
                 <Text
@@ -228,7 +232,7 @@ export default function HomeScreen() {
             onPress={() => router.push("/transaction-form" as Href)}
             className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 active:opacity-85"
           >
-            <Plus size={18} color="#FFFFFF" strokeWidth={2.4} />
+            <Plus size={18} color={palette.onAccent} strokeWidth={2.4} />
             <Text className="text-sm font-semibold text-accent-foreground">Add transaction</Text>
           </Pressable>
           <Pressable
@@ -236,7 +240,7 @@ export default function HomeScreen() {
             onPress={() => router.push("/account-form" as Href)}
             className="flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
           >
-            <Wallet size={18} color="#0E6B4E" strokeWidth={2} />
+            <Wallet size={18} color={palette.accent} strokeWidth={2} />
             <Text className="text-sm font-semibold text-ink">Account</Text>
           </Pressable>
         </View>
@@ -310,7 +314,7 @@ export default function HomeScreen() {
         {data.upcomingBills.length > 0 ? (
           <View className="gap-2">
             <View className="flex-row items-center gap-2">
-              <Calendar size={16} color="#5B6B63" />
+              <Calendar size={16} color={palette.muted} />
               <Text className="text-base font-semibold text-ink">Upcoming bills</Text>
             </View>
             <View className="overflow-hidden rounded-xl border border-line bg-surface">
@@ -342,7 +346,7 @@ export default function HomeScreen() {
         <View className="gap-2">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
-              <ReceiptText size={16} color="#5B6B63" />
+              <ReceiptText size={16} color={palette.muted} />
               <Text className="text-base font-semibold text-ink">Recent transactions</Text>
             </View>
             <Pressable
@@ -373,32 +377,33 @@ export default function HomeScreen() {
 }
 
 function HeroSyncStatus({ sync }: { sync: LiveSyncSnapshot }) {
+  const { palette } = useTheme();
   let label: string = copy.protection.localOnly;
-  let dotColor = "#A7D9C4";
+  let dotColor = palette.onAccent;
   if (sync.mode !== "local_only") {
     if (sync.status === "syncing") {
       label = copy.sync.syncingChanges;
-      dotColor = "#F4D58D";
+      dotColor = palette.warningSoft;
     } else if (sync.status === "success") {
       const conflicts = sync.lastResult?.conflictsResolved ?? 0;
       label =
         conflicts > 0
           ? `Synced · ${copy.changes.mergedConflicts(conflicts)}`
           : copy.sync.syncedAt(formatSyncTime(sync.lastSyncedAt));
-      dotColor = "#8FD4B8";
+      dotColor = palette.positiveSoft;
     } else if (sync.status === "error") {
       label = copy.sync.needsAttention;
-      dotColor = "#F3B2A6";
+      dotColor = palette.negativeSoft;
     } else {
       label = copy.sync.waitingForDesktop;
-      dotColor = "#F4D58D";
+      dotColor = palette.warningSoft;
     }
   }
   return (
     <View className="flex-1 flex-row items-center gap-1.5 pr-2">
       <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
       <Text
-        className="flex-1 text-[11px] text-accent-foreground/70"
+        className="flex-1 text-[11px] text-accent-foreground"
         numberOfLines={1}
         accessibilityLabel={`Sync status: ${label}`}
       >
@@ -410,7 +415,7 @@ function HeroSyncStatus({ sync }: { sync: LiveSyncSnapshot }) {
 
 function LockedPill({ count }: { count: number }) {
   return (
-    <View className="rounded-full bg-white/15 px-2.5 py-1">
+    <View className="rounded-full bg-accent-foreground/15 px-2.5 py-1">
       <Text className="text-[11px] font-medium text-accent-foreground">
         {copy.changes.waitingToSync(count)}
       </Text>

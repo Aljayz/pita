@@ -46,6 +46,13 @@ export const copy = {
     desktopName: "Your desktop",
     pairingCode: "Pairing code",
   },
+  appearance: {
+    title: "Appearance",
+    hint: "Follows your device setting.",
+    system: "System",
+    light: "Light",
+    dark: "Dark",
+  },
   advanced: {
     title: "Advanced / Diagnostics",
     show: "Show",

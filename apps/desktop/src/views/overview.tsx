@@ -35,6 +35,7 @@ import {
 import { BillEditor } from "../components/bill-editor";
 import { TransactionEditor } from "../components/transaction-editor";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
+import { useTheme } from "../theme";
 import type { ViewKey } from "../App";
 
 function Panel({
@@ -72,6 +73,7 @@ export function OverviewView({
   onNavigate: (view: ViewKey) => void;
   syncRevision?: number;
 }) {
+  const { palette } = useTheme();
   const [data, setData] = useState<OverviewPayload | null>(null);
   const [bills, setBills] = useState<RecurringBillView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -498,7 +500,7 @@ export function OverviewView({
                                 <span
                                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                                   style={{
-                                    backgroundColor: transaction.categoryColor ?? "#5B6B63",
+                                    backgroundColor: transaction.categoryColor ?? palette.muted,
                                   }}
                                 />
                                 <span className="truncate">{transaction.categoryName}</span>

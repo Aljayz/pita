@@ -6,6 +6,18 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F4F6F3",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#f8f6f0",
+      "imageWidth": 642,
+      "dark": {
+        "image": "./assets/splash-icon.png",
+        "backgroundColor": "#0E1512"
+      }
+    },
     "ios": {
       "bundleIdentifier": "com.pita.app",
       "supportsTablet": true,
@@ -14,14 +26,33 @@
       }
     },
     "android": {
-      "package": "com.pita.app"
+      "package": "com.pita.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#f8f6f0"
+      }
     },
     "web": {
       "bundler": "metro",
-      "output": "static"
+      "output": "static",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
+      "expo-system-ui",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "imageWidth": 642,
+          "resizeMode": "contain",
+          "backgroundColor": "#f8f6f0",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#0E1512"
+          }
+        }
+      ],
       [
         "expo-sqlite",
         {
@@ -38,6 +69,7 @@
       ],
       "./plugins/with-r8-keep-rules",
       "./plugins/with-release-hardening",
+      "./plugins/with-theme-background",
       "expo-background-task"
     ],
     "experiments": {

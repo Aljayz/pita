@@ -658,7 +658,7 @@ export function SyncView({
                       </Select>
                     </label>
                   ) : null}
-                  <div className="rounded-xl border border-line bg-white p-3 shadow-[0_1px_2px_rgba(20,32,27,0.06),0_8px_18px_-10px_rgba(20,32,27,0.18)]">
+                  <div className="rounded-xl border border-line bg-white p-3 shadow-sm">
                     <QRCodeSVG
                       value={qrPayload}
                       size={184}

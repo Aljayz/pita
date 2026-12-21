@@ -6,6 +6,7 @@ import { Image } from "expo-image";
 import {
   Camera,
   Check,
+  ChevronDown,
   CircleAlert,
   Plus,
   Trash2,
@@ -15,6 +16,7 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -23,7 +25,7 @@ import {
   View,
 } from "react-native";
 import { formatMinor, minorToMajorString } from "@pita/shared-schema/currency";
-import { copy, plainError } from "@pita/ui-tokens";
+import { copy, darkColors, plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
 import {
   formatLocalDateInput,
@@ -40,6 +42,7 @@ import type {
   TransactionDraftKind,
   TransactionSplitInput,
 } from "../src/domain/types";
+import { useTheme } from "../src/theme/theme";
 
 interface SplitDraft {
   key: string;
@@ -86,8 +89,13 @@ function ChoiceChip({
 
 export default function TransactionFormScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ id?: string }>();
+  const { palette } = useTheme();
+  const params = useLocalSearchParams<{ id?: string; categoryId?: string }>();
   const editingId = typeof params.id === "string" && params.id.length > 0 ? params.id : undefined;
+  const requestedCategoryId =
+    !editingId && typeof params.categoryId === "string" && params.categoryId.length > 0
+      ? params.categoryId
+      : null;
 
   const initialDetail = useMemo(() => {
     if (!editingId) return null;
@@ -114,11 +122,20 @@ export default function TransactionFormScreen() {
   });
 
   const initialTx = initialDetail?.transaction ?? null;
+  const initialCategory = requestedCategoryId
+    ? (categories.find((category) => category.id === requestedCategoryId) ?? null)
+    : null;
   const [kind, setKind] = useState<TransactionDraftKind>(
-    initialTx?.kind === "income" ? "income" : "expense",
+    initialTx?.kind === "income"
+      ? "income"
+      : initialCategory?.direction === "income"
+        ? "income"
+        : "expense",
   );
   const [accountId, setAccountId] = useState<string>(initialTx?.accountId ?? accounts[0]?.id ?? "");
-  const [categoryId, setCategoryId] = useState<string | null>(initialTx?.categoryId ?? null);
+  const [categoryId, setCategoryId] = useState<string | null>(
+    initialTx?.categoryId ?? initialCategory?.id ?? null,
+  );
   const [title, setTitle] = useState(initialTx?.title ?? "");
   const [amountText, setAmountText] = useState(
     initialTx ? minorToMajorString(initialTx.amountMinor, initialTx.currencyCode) : "",
@@ -137,6 +154,7 @@ export default function TransactionFormScreen() {
     initialDetail?.receiptSha256 ?? null,
   );
 
+  const [categorySelectOpen, setCategorySelectOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
@@ -170,6 +188,8 @@ export default function TransactionFormScreen() {
       ),
     [categories, kind],
   );
+  const selectedCategory =
+    eligibleCategories.find((category) => category.id === categoryId) ?? null;
 
   useEffect(() => {
     if (eligibleCategories.length === 0) {
@@ -348,7 +368,7 @@ export default function TransactionFormScreen() {
   if (editingId && !initialDetail) {
     return (
       <View className="flex-1 items-center justify-center gap-3 bg-canvas px-6">
-        <CircleAlert size={24} color="#B23A2B" />
+        <CircleAlert size={24} color={palette.negative} />
         <Text className="text-base font-semibold text-ink">Transaction not found</Text>
         <Text className="text-center text-sm text-muted">
           It may have been deleted on this device or on your other device.
@@ -430,7 +450,7 @@ export default function TransactionFormScreen() {
                   value={amountText}
                   onChangeText={setAmountText}
                   placeholder="0.00"
-                  placeholderTextColor="#7B8A83"
+                  placeholderTextColor={palette.muted}
                   keyboardType="decimal-pad"
                   className="flex-1 py-1 text-2xl font-semibold text-ink"
                   style={{ fontVariant: ["tabular-nums"] }}
@@ -457,7 +477,7 @@ export default function TransactionFormScreen() {
                 value={title}
                 onChangeText={setTitle}
                 placeholder="Weekly groceries"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 maxLength={160}
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Title"
@@ -489,17 +509,36 @@ export default function TransactionFormScreen() {
 
             <View className="gap-2">
               <SectionTitle>Category</SectionTitle>
-              <View className="flex-row flex-wrap gap-2">
-                {eligibleCategories.map((category) => (
-                  <ChoiceChip
-                    key={category.id}
-                    label={category.name}
-                    color={category.colorHex}
-                    active={categoryId === category.id}
-                    onPress={() => setCategoryId(category.id)}
-                  />
-                ))}
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Category: ${selectedCategory ? selectedCategory.name : "Select category"}`}
+                accessibilityState={{ expanded: categorySelectOpen }}
+                disabled={eligibleCategories.length === 0}
+                onPress={() => setCategorySelectOpen(true)}
+                className="flex-row items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 active:opacity-80 disabled:opacity-60"
+              >
+                <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                  {selectedCategory ? (
+                    <View
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: selectedCategory.colorHex }}
+                    />
+                  ) : null}
+                  <Text
+                    className={`flex-1 text-sm font-semibold ${
+                      selectedCategory ? "text-ink" : "text-muted"
+                    }`}
+                    numberOfLines={1}
+                  >
+                    {selectedCategory
+                      ? selectedCategory.name
+                      : eligibleCategories.length === 0
+                        ? "No categories"
+                        : "Select category"}
+                  </Text>
+                </View>
+                <ChevronDown size={16} color={palette.muted} />
+              </Pressable>
             </View>
 
             <View className="gap-2">
@@ -509,7 +548,7 @@ export default function TransactionFormScreen() {
                   value={dateText}
                   onChangeText={setDateText}
                   placeholder="YYYY-MM-DD"
-                  placeholderTextColor="#7B8A83"
+                  placeholderTextColor={palette.muted}
                   keyboardType="numbers-and-punctuation"
                   className="flex-1 rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                   accessibilityLabel="Date"
@@ -529,7 +568,7 @@ export default function TransactionFormScreen() {
                 value={merchant}
                 onChangeText={setMerchant}
                 placeholder="Merchant (optional)"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 maxLength={120}
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Merchant"
@@ -538,7 +577,7 @@ export default function TransactionFormScreen() {
                 value={tags}
                 onChangeText={setTags}
                 placeholder="Tags, comma separated (optional)"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 autoCapitalize="none"
                 maxLength={500}
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
@@ -552,7 +591,7 @@ export default function TransactionFormScreen() {
                 value={notes}
                 onChangeText={setNotes}
                 placeholder="Optional note"
-                placeholderTextColor="#7B8A83"
+                placeholderTextColor={palette.muted}
                 multiline
                 maxLength={4000}
                 className="min-h-[80px] rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
@@ -601,7 +640,7 @@ export default function TransactionFormScreen() {
                             value={split.name}
                             onChangeText={(value) => updateSplit(split.key, { name: value })}
                             placeholder={`Item ${index + 1} name`}
-                            placeholderTextColor="#7B8A83"
+                            placeholderTextColor={palette.muted}
                             className="flex-1 rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
                             accessibilityLabel={`Split ${index + 1} name`}
                           />
@@ -614,14 +653,14 @@ export default function TransactionFormScreen() {
                             }
                             className="h-9 w-9 items-center justify-center rounded-lg active:bg-negative-soft"
                           >
-                            <Trash2 size={15} color="#B23A2B" />
+                            <Trash2 size={15} color={palette.negative} />
                           </Pressable>
                         </View>
                         <TextInput
                           value={split.amountText}
                           onChangeText={(value) => updateSplit(split.key, { amountText: value })}
                           placeholder="Amount"
-                          placeholderTextColor="#7B8A83"
+                          placeholderTextColor={palette.muted}
                           keyboardType="decimal-pad"
                           className="rounded-lg border border-line bg-canvas px-3 py-2 text-sm text-ink"
                           style={{ fontVariant: ["tabular-nums"] }}
@@ -649,7 +688,7 @@ export default function TransactionFormScreen() {
                       onPress={addSplit}
                       className="flex-row items-center justify-center gap-1.5 rounded-lg border border-dashed border-line py-2 active:bg-surface-muted"
                     >
-                      <Plus size={15} color="#0E6B4E" />
+                      <Plus size={15} color={palette.accent} />
                       <Text className="text-sm font-semibold text-accent">Add split item</Text>
                     </Pressable>
                     <Text
@@ -683,7 +722,7 @@ export default function TransactionFormScreen() {
               <View className="gap-3 rounded-xl border border-line bg-surface p-4">
                 {existingReceiptSha ? (
                   <View className="flex-row items-center gap-2 rounded-lg bg-info-soft px-3 py-2">
-                    <Camera size={14} color="#1F5F86" />
+                    <Camera size={14} color={palette.info} />
                     <Text selectable className="flex-1 text-xs text-info">
                       Receipt attached
                     </Text>
@@ -707,7 +746,7 @@ export default function TransactionFormScreen() {
                         onPress={() => setReceipt(null)}
                         className="h-8 w-8 items-center justify-center rounded-lg active:bg-negative-soft"
                       >
-                        <X size={16} color="#B23A2B" />
+                        <X size={16} color={palette.negative} />
                       </Pressable>
                     </View>
                   </View>
@@ -715,7 +754,10 @@ export default function TransactionFormScreen() {
 
                 {cameraOpen ? (
                   <View className="gap-3">
-                    <View className="h-60 overflow-hidden rounded-xl bg-ink">
+                    <View
+                      className="h-60 overflow-hidden rounded-xl"
+                      style={{ backgroundColor: darkColors.canvas }}
+                    >
                       <CameraView ref={cameraRef} style={{ flex: 1 }} facing="back" />
                     </View>
                     <View className="flex-row gap-2">
@@ -726,9 +768,9 @@ export default function TransactionFormScreen() {
                         className="flex-1 flex-row items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 active:opacity-85 disabled:opacity-60"
                       >
                         {capturing ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
+                          <ActivityIndicator size="small" color={palette.onAccent} />
                         ) : (
-                          <Check size={16} color="#FFFFFF" />
+                          <Check size={16} color={palette.onAccent} />
                         )}
                         <Text className="text-sm font-semibold text-accent-foreground">
                           {capturing ? "Saving photo…" : "Capture receipt"}
@@ -748,7 +790,7 @@ export default function TransactionFormScreen() {
                     onPress={() => void openCamera()}
                     className="flex-row items-center justify-center gap-2 rounded-lg border border-dashed border-line py-3 active:bg-surface-muted"
                   >
-                    <Camera size={17} color="#0E6B4E" />
+                    <Camera size={17} color={palette.accent} />
                     <Text className="text-sm font-semibold text-accent">
                       {receipt || existingReceiptSha ? "Scan another receipt" : "Scan receipt photo"}
                     </Text>
@@ -763,7 +805,7 @@ export default function TransactionFormScreen() {
 
             {error ? (
               <View className="flex-row items-start gap-2 rounded-xl bg-negative-soft px-3 py-3">
-                <CircleAlert size={17} color="#B23A2B" />
+                <CircleAlert size={17} color={palette.negative} />
                 <Text selectable className="flex-1 text-sm text-negative">
                   {error}
                 </Text>
@@ -785,7 +827,7 @@ export default function TransactionFormScreen() {
                 onPress={() => void handleSave()}
                 className="flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3 active:opacity-85 disabled:opacity-50"
               >
-                {saving ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+                {saving ? <ActivityIndicator size="small" color={palette.onAccent} /> : null}
                 <Text className="text-sm font-semibold text-accent-foreground">
                   {saving ? "Saving…" : editingId ? "Save changes" : "Save transaction"}
                 </Text>
@@ -794,6 +836,105 @@ export default function TransactionFormScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </View>
+      <CategorySelectModal
+        open={categorySelectOpen}
+        categories={eligibleCategories}
+        selectedId={categoryId}
+        onClose={() => setCategorySelectOpen(false)}
+        onSelect={(nextCategoryId) => {
+          setCategoryId(nextCategoryId);
+          setCategorySelectOpen(false);
+        }}
+      />
     </>
+  );
+}
+
+function CategorySelectModal({
+  open,
+  categories,
+  selectedId,
+  onClose,
+  onSelect,
+}: {
+  open: boolean;
+  categories: CategoryOption[];
+  selectedId: string | null;
+  onClose: () => void;
+  onSelect: (categoryId: string) => void;
+}) {
+  const { palette } = useTheme();
+  return (
+    <Modal
+      visible={open}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View className="flex-1 justify-center bg-black/40 px-4 py-8">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close category dropdown"
+          onPress={onClose}
+          className="absolute inset-0"
+        />
+        <View
+          accessibilityViewIsModal
+          onStartShouldSetResponder={() => true}
+          className="w-full max-w-sm self-center overflow-hidden rounded-2xl border border-line bg-surface"
+          style={{ maxHeight: "80%" }}
+        >
+          <View className="flex-row items-center justify-between border-b border-line px-4 py-3.5">
+            <Text className="text-base font-semibold text-ink">Select category</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close category dropdown"
+              hitSlop={8}
+              onPress={onClose}
+              className="h-9 w-9 items-center justify-center rounded-full active:bg-surface-muted"
+            >
+              <X size={18} color={palette.muted} />
+            </Pressable>
+          </View>
+
+          <ScrollView
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            contentContainerStyle={{ paddingVertical: 4 }}
+            keyboardShouldPersistTaps="handled"
+            bounces={false}
+          >
+            {categories.map((category) => {
+              const active = selectedId === category.id;
+              return (
+                <Pressable
+                  key={category.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => onSelect(category.id)}
+                  className={`flex-row items-center gap-2.5 px-4 py-3 active:bg-surface-muted ${
+                    active ? "bg-accent-soft" : ""
+                  }`}
+                >
+                  <View
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: category.colorHex }}
+                  />
+                  <Text
+                    className={`flex-1 text-sm ${
+                      active ? "font-semibold text-accent" : "font-medium text-ink"
+                    }`}
+                    numberOfLines={1}
+                  >
+                    {category.name}
+                  </Text>
+                  {active ? <Check size={16} color={palette.accent} strokeWidth={2.4} /> : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }

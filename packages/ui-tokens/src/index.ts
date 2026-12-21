@@ -1,10 +1,11 @@
 import tokens from "../tokens.json";
 export * from "./copy";
+export * from "./theme";
 
 /**
  * Shared design tokens for Project Pita (mobile NativeWind + desktop Tailwind).
- * The JSON file is the single source of truth; tailwind-preset.cjs maps the
- * light palette into Tailwind theme extensions.
+ * The JSON file is the single source of truth; tailwind-preset.cjs maps both
+ * palettes into CSS-variable-backed Tailwind color tokens.
  */
 
 export const designTokens = tokens;

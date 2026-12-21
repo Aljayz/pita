@@ -63,6 +63,7 @@ function categoryAllowed(category: CategoryView, kind: "expense" | "income"): bo
 export function TransactionEditor({
   open,
   transactionId,
+  initialCategoryId = null,
   accounts,
   categories,
   onClose,
@@ -71,6 +72,7 @@ export function TransactionEditor({
 }: {
   open: boolean;
   transactionId: string | null;
+  initialCategoryId?: string | null;
   accounts: AccountView[];
   categories: CategoryView[];
   onClose: () => void;
@@ -112,12 +114,15 @@ export function TransactionEditor({
       setDetail(null);
       setLoadingDetail(false);
       const firstAccount = accounts[0];
-      setKind("expense");
+      const initialCategory = initialCategoryId
+        ? (categories.find((category) => category.id === initialCategoryId) ?? null)
+        : null;
+      const nextKind: "expense" | "income" =
+        initialCategory?.direction === "income" ? "income" : "expense";
+      const firstCategory = categories.find((category) => categoryAllowed(category, nextKind));
+      setKind(nextKind);
       setAccountId(firstAccount?.id ?? "");
-      const firstCategory = categories.find(
-        (category) => category.direction === "expense" || category.direction === "both",
-      );
-      setCategoryId(firstCategory?.id ?? "");
+      setCategoryId(initialCategory?.id ?? firstCategory?.id ?? "");
       setTitle("");
       setAmountText("");
       setDateText(todayInput());
@@ -155,7 +160,7 @@ export function TransactionEditor({
     return () => {
       cancelled = true;
     };
-  }, [open, transactionId, accounts, categories]);
+  }, [open, transactionId, initialCategoryId, accounts, categories]);
 
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const currencyCode = selectedAccount?.currencyCode ?? detail?.transaction.currencyCode ?? "PHP";
@@ -443,7 +448,7 @@ export function TransactionEditor({
                     aria-pressed={kind === option}
                     className={`rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
                       kind === option
-                        ? "bg-surface text-accent shadow-[0_1px_2px_rgba(20,32,27,0.08)]"
+                        ? "bg-surface text-accent shadow-sm"
                         : "text-muted hover:text-ink"
                     }`}
                   >

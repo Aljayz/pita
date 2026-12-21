@@ -264,7 +264,7 @@ export function BudgetEditor({
             type="checkbox"
             checked={rollover}
             onChange={(event) => setRollover(event.target.checked)}
-            className="mt-0.5 h-4 w-4 accent-[#0E6B4E]"
+            className="mt-0.5 h-4 w-4 accent-accent"
           />
           <span>
             <span className="block text-sm font-semibold text-ink">Roll over unspent amounts</span>
