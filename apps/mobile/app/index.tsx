@@ -5,7 +5,6 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Calendar,
-  Plus,
   ReceiptText,
   Wallet,
 } from "lucide-react-native";
@@ -244,19 +243,11 @@ export default function HomeScreen() {
           </View>
         </Animated.View>
 
-        <View className="flex-row flex-wrap gap-2">
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push("/transaction-form" as Href)}
-            className="min-w-[140px] flex-1 flex-row items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 active:opacity-85"
-          >
-            <Plus size={18} color={palette.onAccent} strokeWidth={2.4} />
-            <Text className="text-sm font-semibold text-accent-foreground">Add transaction</Text>
-          </Pressable>
+        <View className="flex-row gap-3">
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/transfers" as Href)}
-            className="flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
           >
             <ArrowLeftRight size={17} color={palette.accent} strokeWidth={2} />
             <Text className="text-sm font-semibold text-ink">Transfers</Text>
@@ -264,7 +255,7 @@ export default function HomeScreen() {
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/account-form" as Href)}
-            className="flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
           >
             <Wallet size={18} color={palette.accent} strokeWidth={2} />
             <Text className="text-sm font-semibold text-ink">Account</Text>
