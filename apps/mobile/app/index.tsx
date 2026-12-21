@@ -41,10 +41,16 @@ function approximateBase(amountMinor: number, currencyCode: string): string | nu
 }
 
 function AccountCard({ account }: { account: AccountSummary }) {
+  const router = useRouter();
   const fallback = logoFallbackFor(account.institutionId, account.institutionName);
   const approx = approximateBase(account.balanceMinor, account.currencyCode);
   return (
-    <View className="flex-row items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Manage ${account.name} in Accounts`}
+      onPress={() => router.replace("/accounts" as Href)}
+      className="flex-row items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 active:bg-surface-muted"
+    >
       <View
         className="h-10 w-10 items-center justify-center rounded-lg"
         style={{ backgroundColor: account.brandColor ?? fallback.backgroundColor }}
@@ -76,7 +82,7 @@ function AccountCard({ account }: { account: AccountSummary }) {
           </Text>
         ) : null}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -247,18 +253,18 @@ export default function HomeScreen() {
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/transfers" as Href)}
-            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+            className="h-[50px] flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-line bg-surface px-4 active:bg-surface-muted"
           >
             <ArrowLeftRight size={17} color={palette.accent} strokeWidth={2} />
-            <Text className="text-sm font-semibold text-ink">Transfers</Text>
+            <Text className="text-sm font-semibold text-ink">Transfer</Text>
           </Pressable>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push("/account-form" as Href)}
-            className="flex-1 flex-row items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 active:bg-surface-muted"
+            className="h-[50px] flex-1 flex-row items-center justify-center gap-2 rounded-2xl border border-line bg-surface px-4 active:bg-surface-muted"
           >
             <Wallet size={18} color={palette.accent} strokeWidth={2} />
-            <Text className="text-sm font-semibold text-ink">Account</Text>
+            <Text className="text-sm font-semibold text-ink">+ Account</Text>
           </Pressable>
         </View>
 
@@ -278,9 +284,20 @@ export default function HomeScreen() {
           </View>
         ) : (
           <View className="gap-2">
-            <View className="flex-row items-baseline justify-between">
+            <View className="flex-row items-center justify-between">
               <Text className="text-base font-semibold text-ink">Accounts</Text>
-              <Text className="text-xs text-muted">{data.accounts.length} active</Text>
+              <View className="flex-row items-center gap-3">
+                <Text className="text-xs text-muted">{data.accounts.length} active</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Manage accounts"
+                  hitSlop={8}
+                  onPress={() => router.replace("/accounts" as Href)}
+                  className="active:opacity-70"
+                >
+                  <Text className="text-xs font-semibold text-accent">Manage ›</Text>
+                </Pressable>
+              </View>
             </View>
             <View className="overflow-hidden rounded-xl border border-line bg-surface">
               {data.accounts.map((account) => (

@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useFocusEffect, useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import {
   Camera,
   CircleAlert,
@@ -134,10 +134,15 @@ function LedgerRow({
 export default function TransactionsScreen() {
   const router = useRouter();
   const { palette } = useTheme();
+  const params = useLocalSearchParams<{ accountId?: string }>();
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [direction, setDirection] = useState<TransactionDirectionFilter>("all");
-  const [accountFilter, setAccountFilter] = useState<string | null>(null);
+  const [accountFilter, setAccountFilter] = useState<string | null>(() =>
+    typeof params.accountId === "string" && params.accountId.length > 0
+      ? params.accountId
+      : null,
+  );
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<AccountSummary[]>(() => {
     try {

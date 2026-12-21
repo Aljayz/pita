@@ -1,5 +1,6 @@
 import { createMMKV } from "react-native-mmkv";
 import type { SyncMode } from "@pita/sync-core";
+import { normalizePlanSegment, type PlanSegment } from "../domain/plan";
 import {
   DEFAULT_THEME_PREFERENCE,
   isThemePreference,
@@ -49,4 +50,14 @@ export function getThemePreference(): ThemePreference {
 
 export function setThemePreference(preference: ThemePreference): void {
   prefs.set(THEME_PREFERENCE_KEY, preference);
+}
+
+const PLAN_SEGMENT_KEY = "ui.plan_segment";
+
+export function getPlanSegment(): PlanSegment {
+  return normalizePlanSegment(prefs.getString(PLAN_SEGMENT_KEY));
+}
+
+export function setPlanSegment(segment: PlanSegment): void {
+  prefs.set(PLAN_SEGMENT_KEY, normalizePlanSegment(segment));
 }

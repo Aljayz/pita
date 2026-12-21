@@ -32,7 +32,7 @@ function SectionTitle({ children }: { children: string }) {
 export default function TransferFormScreen() {
   const router = useRouter();
   const { palette } = useTheme();
-  const params = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; fromAccountId?: string }>();
   const editingId = typeof params.id === "string" && params.id.length > 0 ? params.id : undefined;
 
   const initialTransfer = useMemo(() => {
@@ -52,7 +52,8 @@ export default function TransferFormScreen() {
     }
   }, []);
 
-  const defaultFromId = initialTransfer?.fromAccountId ?? accounts[0]?.id ?? "";
+  const requestedFrom = accounts.find((account) => account.id === params.fromAccountId);
+  const defaultFromId = initialTransfer?.fromAccountId ?? requestedFrom?.id ?? accounts[0]?.id ?? "";
   const defaultToId =
     initialTransfer?.toAccountId ??
     accounts.find((account) => account.id !== defaultFromId)?.id ??

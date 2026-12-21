@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { CircleAlert } from "lucide-react-native";
 import {
   ActivityIndicator,
@@ -11,11 +11,12 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { formatMinor } from "@pita/shared-schema/currency";
+import { formatMinor, minorToMajorString } from "@pita/shared-schema/currency";
 import { plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
 import { DropdownSelect, type DropdownOption } from "../src/components/dropdown-select";
-import { createAccount } from "../src/domain/writes";
+import { getAccount } from "../src/domain/queries";
+import { createAccount, updateAccount } from "../src/domain/writes";
 import type { NewAccountInput } from "../src/domain/types";
 import { useTheme } from "../src/theme/theme";
 
@@ -41,17 +42,42 @@ function FieldLabel({ children }: { children: string }) {
   return <Text className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</Text>;
 }
 
+const INSTITUTION_KIND_VALUES = ["bank", "ewallet", "cash", "credit", "investment", "other"] as const;
+
 export default function AccountFormScreen() {
   const router = useRouter();
   const { palette } = useTheme();
-  const [institutionName, setInstitutionName] = useState("");
+  const params = useLocalSearchParams<{ id?: string }>();
+  const editingId = typeof params.id === "string" && params.id.length > 0 ? params.id : null;
+  const [initialAccount] = useState(() => {
+    if (!editingId) return null;
+    try {
+      return getAccount(editingId);
+    } catch {
+      return null;
+    }
+  });
+  const initialInstitutionKind: NewAccountInput["institutionKind"] =
+    initialAccount &&
+    (INSTITUTION_KIND_VALUES as readonly string[]).includes(initialAccount.institutionKind)
+      ? (initialAccount.institutionKind as NewAccountInput["institutionKind"])
+      : "bank";
+  const [institutionName, setInstitutionName] = useState(initialAccount?.institutionName ?? "");
   const [institutionKind, setInstitutionKind] =
-    useState<NewAccountInput["institutionKind"]>("bank");
-  const [accountName, setAccountName] = useState("");
-  const [accountType, setAccountType] = useState<NewAccountInput["accountType"]>("checking");
-  const [currencyCode, setCurrencyCode] = useState("PHP");
-  const [openingBalanceText, setOpeningBalanceText] = useState("0");
-  const [includeInNetWorth, setIncludeInNetWorth] = useState(true);
+    useState<NewAccountInput["institutionKind"]>(initialInstitutionKind);
+  const [accountName, setAccountName] = useState(initialAccount?.name ?? "");
+  const [accountType, setAccountType] = useState<NewAccountInput["accountType"]>(
+    initialAccount?.accountType ?? "checking",
+  );
+  const [currencyCode, setCurrencyCode] = useState(initialAccount?.currencyCode ?? "PHP");
+  const [openingBalanceText, setOpeningBalanceText] = useState(() =>
+    initialAccount
+      ? minorToMajorString(initialAccount.openingBalanceMinor, initialAccount.currencyCode)
+      : "0",
+  );
+  const [includeInNetWorth, setIncludeInNetWorth] = useState(
+    initialAccount ? initialAccount.includeInNetWorth === 1 : true,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -87,15 +113,28 @@ export default function AccountFormScreen() {
       if (openingMinor === null) {
         throw new Error("Enter a valid opening balance.");
       }
-      await createAccount({
-        institutionName,
-        institutionKind,
-        accountName,
-        accountType,
-        currencyCode: normalizedCurrency,
-        openingBalanceMinor: openingMinor,
-        includeInNetWorth,
-      });
+      if (editingId) {
+        await updateAccount({
+          accountId: editingId,
+          institutionName,
+          institutionKind,
+          accountName,
+          accountType,
+          currencyCode: normalizedCurrency,
+          openingBalanceMinor: openingMinor,
+          includeInNetWorth,
+        });
+      } else {
+        await createAccount({
+          institutionName,
+          institutionKind,
+          accountName,
+          accountType,
+          currencyCode: normalizedCurrency,
+          openingBalanceMinor: openingMinor,
+          includeInNetWorth,
+        });
+      }
       router.back();
     } catch (saveError) {
       setError(plainError(saveError, "Could not save the account. Check the details and try again."));
@@ -106,7 +145,7 @@ export default function AccountFormScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "Add account" }} />
+      <Stack.Screen options={{ title: editingId ? "Edit account" : "Add account" }} />
       <View className="flex-1 bg-canvas">
         <KeyboardAvoidingView
           className="flex-1"
