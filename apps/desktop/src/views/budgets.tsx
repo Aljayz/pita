@@ -276,16 +276,11 @@ export function BudgetsView({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-start justify-between gap-4 px-7 pb-4 pt-6">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Budgets</h1>
-            <Pill tone="neutral">Monthly · Quarterly · Yearly</Pill>
-          </div>
-          <p className="mt-0.5 text-xs text-muted">
-            Set spending limits for your categories. Unused money can roll over to the next period.
-          </p>
-        </div>
+      <div className="flex items-start justify-between gap-4 px-7 pb-4 pt-1">
+        <p className="max-w-2xl text-xs leading-5 text-muted">
+          Set spending limits for your categories across monthly, quarterly, or yearly periods.
+          Unused money can roll over to the next period.
+        </p>
         <Button variant="primary" onClick={() => setEditorOpen(true)}>
           <Plus size={14} />
           New budget

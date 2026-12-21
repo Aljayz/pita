@@ -1,27 +1,38 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  ArrowLeftRight,
+  ArrowLeft,
   Check,
   CircleAlert,
   Landmark,
   LayoutDashboard,
   Lock,
-  PiggyBank,
-  Wifi,
+  ReceiptText,
+  Settings as SettingsIcon,
+  Target,
   X,
   type LucideIcon,
 } from "lucide-react";
+import { daysBetweenYmd } from "@pita/shared-schema/finance";
 import { copy, plainError } from "@pita/ui-tokens";
-import { listAccounts, listCategories, type AccountView, type CategoryView } from "./api";
+import {
+  listAccounts,
+  listCategories,
+  listRecurringBills,
+  type AccountView,
+  type CategoryView,
+  type RecurringBillView,
+} from "./api";
 import { AccountsView } from "./views/accounts";
-import { BudgetsView } from "./views/budgets";
 import { OverviewView } from "./views/overview";
+import { PlanView } from "./views/plan";
 import { SyncView } from "./views/sync";
 import { TransactionsView } from "./views/transactions";
 import { cx } from "./components/primitives";
-import { ThemeSwitcher } from "./components/theme-switcher";
-import { formatTime } from "./format";
+import { SyncStatusLabel } from "./components/sync-status-label";
+import { todayYmd } from "./format";
+import { shouldShowSettingsSyncDot } from "./sync-ui";
+import { useDesktopSyncStatus } from "./use-desktop-sync";
 
 export interface SyncActivity {
   acceptedChanges: number;
@@ -31,25 +42,28 @@ export interface SyncActivity {
   receivedAt: number;
 }
 
-export type ViewKey = "overview" | "accounts" | "budgets" | "transactions" | "sync";
+export type ViewKey = "overview" | "ledger" | "accounts" | "plan" | "settings";
 
-const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
+const NAV_ITEMS: Array<{ key: Exclude<ViewKey, "settings">; label: string; icon: LucideIcon }> = [
   { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "ledger", label: "Ledger", icon: ReceiptText },
   { key: "accounts", label: "Accounts", icon: Landmark },
-  { key: "budgets", label: "Budgets", icon: PiggyBank },
-  { key: "transactions", label: "Transactions", icon: ArrowLeftRight },
-  { key: "sync", label: "Sync", icon: Wifi },
+  { key: "plan", label: "Plan", icon: Target },
 ];
 
 type Toast = { id: number; kind: "ok" | "error"; text: string };
 
 export default function App() {
   const [view, setView] = useState<ViewKey>("overview");
+  const previousViewRef = useRef<Exclude<ViewKey, "settings">>("overview");
+  const [ledgerAccountFilter, setLedgerAccountFilter] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<AccountView[]>([]);
   const [categories, setCategories] = useState<CategoryView[]>([]);
+  const [bills, setBills] = useState<RecurringBillView[]>([]);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [syncRevision, setSyncRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
   const [syncActivity, setSyncActivity] = useState<SyncActivity | null>(null);
+  const { uiStatus } = useDesktopSyncStatus(revision);
 
   const notify = useCallback((kind: "ok" | "error", text: string) => {
     setToast({ id: Date.now(), kind, text });
@@ -65,12 +79,14 @@ export default function App() {
 
   const loadCatalog = useCallback(async () => {
     try {
-      const [nextAccounts, nextCategories] = await Promise.all([
+      const [nextAccounts, nextCategories, nextBills] = await Promise.all([
         listAccounts(),
         listCategories(),
+        listRecurringBills(),
       ]);
       setAccounts(nextAccounts);
       setCategories(nextCategories);
+      setBills(nextBills);
     } catch (error) {
       notify(
         "error",
@@ -80,6 +96,11 @@ export default function App() {
   }, [notify]);
 
   useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const refreshAll = useCallback(() => {
+    setRevision((value) => value + 1);
     void loadCatalog();
   }, [loadCatalog]);
 
@@ -102,7 +123,7 @@ export default function App() {
         conflictsResolved: conflicts,
         receivedAt: Date.now(),
       });
-      setSyncRevision((value) => value + 1);
+      setRevision((value) => value + 1);
       void loadCatalog();
       if (conflicts > 0) {
         notify(
@@ -133,7 +154,94 @@ export default function App() {
     };
   }, [loadCatalog, notify]);
 
-  const activeLabel = NAV_ITEMS.find((item) => item.key === view)?.label ?? "Overview";
+  const billsDueSoon = useMemo(() => {
+    const today = todayYmd();
+    return bills.some(
+      (bill) => bill.isPaused === 0 && daysBetweenYmd(today, bill.nextDueYmd) <= 3,
+    );
+  }, [bills]);
+
+  const activeLabel = view === "settings"
+    ? "Settings"
+    : NAV_ITEMS.find((item) => item.key === view)?.label ?? "Overview";
+
+  const openSettings = () => {
+    if (view !== "settings") previousViewRef.current = view;
+    setView("settings");
+  };
+
+  const closeSettings = () => {
+    setView(previousViewRef.current);
+  };
+
+  const selectNav = (key: Exclude<ViewKey, "settings">) => {
+    if (key === "ledger") setLedgerAccountFilter(null);
+    setView(key);
+  };
+
+  const openLedgerForAccount = (accountId: string) => {
+    setLedgerAccountFilter(accountId);
+    setView("ledger");
+  };
+
+  const toastPanel = toast ? (
+    <div
+      role="status"
+      className={cx(
+        "toast-panel fixed bottom-5 right-5 z-[60] flex max-w-md items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs",
+        toast.kind === "ok"
+          ? "border-positive/25 bg-surface text-ink"
+          : "border-negative/25 bg-surface text-ink",
+      )}
+    >
+      {toast.kind === "ok" ? (
+        <Check size={14} className="mt-0.5 shrink-0 text-positive" />
+      ) : (
+        <CircleAlert size={14} className="mt-0.5 shrink-0 text-negative" />
+      )}
+      <span className="selectable leading-5">{toast.text}</span>
+      <button
+        type="button"
+        onClick={() => setToast(null)}
+        className="ml-1 rounded p-0.5 text-muted hover:bg-surface-muted hover:text-ink"
+        aria-label="Dismiss notification"
+      >
+        <X size={12} />
+      </button>
+    </div>
+  ) : null;
+
+  if (view === "settings") {
+    return (
+      <div className="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface/70 px-3 backdrop-blur-sm">
+          <button
+            type="button"
+            onClick={closeSettings}
+            aria-label="Back to workspace"
+            title="Back"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
+          >
+            <ArrowLeft size={18} />
+          </button>
+          <div className="flex items-center gap-2 text-xs text-muted">
+            <span>Workspace</span>
+            <span className="text-line">/</span>
+            <span className="font-medium text-ink">{activeLabel}</span>
+          </div>
+        </header>
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <SyncView
+            notify={notify}
+            lastActivity={syncActivity}
+            syncRevision={revision}
+            uiStatus={uiStatus}
+          />
+        </main>
+        {toastPanel}
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen overflow-hidden bg-canvas text-ink">
@@ -158,7 +266,7 @@ export default function App() {
               <button
                 key={item.key}
                 type="button"
-                onClick={() => setView(item.key)}
+                onClick={() => selectNav(item.key)}
                 aria-current={active ? "page" : undefined}
                 className={cx(
                   "flex items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35",
@@ -173,6 +281,13 @@ export default function App() {
                   className={active ? "text-accent" : "text-muted"}
                 />
                 {item.label}
+                {item.key === "plan" && billsDueSoon ? (
+                  <span
+                    aria-label="Bill due soon or overdue"
+                    title="Bill due soon or overdue"
+                    className="ml-auto h-1.5 w-1.5 rounded-full bg-warning"
+                  />
+                ) : null}
               </button>
             );
           })}
@@ -198,20 +313,23 @@ export default function App() {
             <span className="text-line">/</span>
             <span className="font-medium text-ink">{activeLabel}</span>
           </div>
-          <div className="flex items-center gap-4 text-[11px] text-muted">
-            <ThemeSwitcher />
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-positive" />
-              Saved on this device
-            </span>
-            {syncActivity ? (
-              <span className="hidden items-center gap-1.5 sm:inline-flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                Last sync {formatTime(syncActivity.receivedAt)}
-              </span>
-            ) : (
-              <span className="hidden sm:inline">Works offline</span>
-            )}
+          <div className="flex items-center gap-3">
+            <SyncStatusLabel status={uiStatus} variant="card" className="hidden sm:inline-flex" />
+            <button
+              type="button"
+              onClick={openSettings}
+              aria-label="Open settings"
+              title="Settings"
+              className="relative flex h-11 w-11 items-center justify-center rounded-lg border border-transparent text-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
+            >
+              <SettingsIcon size={20} />
+              {shouldShowSettingsSyncDot(uiStatus) ? (
+                <span
+                  aria-label="Sync waiting"
+                  className="absolute right-2.5 top-2.5 h-1.5 w-1.5 rounded-full bg-warning"
+                />
+              ) : null}
+            </button>
           </div>
         </header>
 
@@ -222,67 +340,43 @@ export default function App() {
               categories={categories}
               notify={notify}
               onNavigate={setView}
-              syncRevision={syncRevision}
+              onDataChanged={refreshAll}
+              syncRevision={revision}
+              uiStatus={uiStatus}
             />
           ) : null}
           {view === "accounts" ? (
             <AccountsView
               notify={notify}
-              onAccountsChanged={() => void loadCatalog()}
-              syncRevision={syncRevision}
+              onDataChanged={refreshAll}
+              onViewLedger={openLedgerForAccount}
+              syncRevision={revision}
             />
           ) : null}
-          {view === "budgets" ? (
-            <BudgetsView
-              categories={categories}
-              notify={notify}
-              syncRevision={syncRevision}
-            />
-          ) : null}
-          {view === "transactions" ? (
-            <TransactionsView
+          {view === "plan" ? (
+            <PlanView
               accounts={accounts}
               categories={categories}
               notify={notify}
-              syncRevision={syncRevision}
+              syncRevision={revision}
+              billsDueSoon={billsDueSoon}
+              onDataChanged={refreshAll}
             />
           ) : null}
-          {view === "sync" ? (
-            <SyncView
+          {view === "ledger" ? (
+            <TransactionsView
+              key={`ledger-${ledgerAccountFilter ?? "all"}`}
+              accounts={accounts}
+              categories={categories}
               notify={notify}
-              lastActivity={syncActivity}
-              syncRevision={syncRevision}
+              syncRevision={revision}
+              initialAccountFilter={ledgerAccountFilter}
             />
           ) : null}
         </main>
       </div>
 
-      {toast ? (
-        <div
-          role="status"
-          className={cx(
-            "toast-panel fixed bottom-5 right-5 z-[60] flex max-w-md items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs",
-            toast.kind === "ok"
-              ? "border-positive/25 bg-surface text-ink"
-              : "border-negative/25 bg-surface text-ink",
-          )}
-        >
-          {toast.kind === "ok" ? (
-            <Check size={14} className="mt-0.5 shrink-0 text-positive" />
-          ) : (
-            <CircleAlert size={14} className="mt-0.5 shrink-0 text-negative" />
-          )}
-          <span className="selectable leading-5">{toast.text}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            className="ml-1 rounded p-0.5 text-muted hover:bg-surface-muted hover:text-ink"
-            aria-label="Dismiss notification"
-          >
-            <X size={12} />
-          </button>
-        </div>
-      ) : null}
+      {toastPanel}
     </div>
   );
 }

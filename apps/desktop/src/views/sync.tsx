@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   LoaderCircle,
+  Palette,
   Play,
   QrCode,
   RefreshCw,
@@ -32,6 +33,9 @@ import {
   type SyncStatus,
 } from "../api";
 import type { SyncActivity } from "../App";
+import { SyncStatusLabel } from "../components/sync-status-label";
+import { ThemeSwitcher } from "../components/theme-switcher";
+import type { SyncUiStatus } from "../sync-ui";
 import {
   Button,
   cx,
@@ -100,10 +104,12 @@ export function SyncView({
   notify,
   lastActivity,
   syncRevision = 0,
+  uiStatus,
 }: {
   notify: (kind: "ok" | "error", message: string) => void;
   lastActivity?: SyncActivity | null;
   syncRevision?: number;
+  uiStatus: SyncUiStatus;
 }) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [peers, setPeers] = useState<PeerActivityView[]>([]);
@@ -157,9 +163,7 @@ export function SyncView({
       ? "On"
       : listener?.status === "starting"
         ? "Starting…"
-        : listener?.status === "error"
-          ? "Needs attention"
-          : "Off";
+        : "Off";
 
   const visibleSecret = rotatedSecret ?? revealedSecret;
   const endpointOptions: SyncEndpoint[] = running
@@ -349,11 +353,11 @@ export function SyncView({
       <div className="flex items-start justify-between gap-4 px-7 pb-4 pt-6">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Sync</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">Settings</h1>
             <Pill tone={listenerTone}>{listenerLabel}</Pill>
           </div>
           <p className="mt-0.5 text-xs text-muted">
-            Connect your phone to this computer and keep both in step.
+            Appearance, this computer, and phone sync for Pita on this desktop.
           </p>
         </div>
         <Button
@@ -368,6 +372,39 @@ export function SyncView({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-7 pb-8">
+        <div className="mb-4 grid grid-cols-12 gap-4">
+          <section className="col-span-12 rounded-xl border border-line bg-surface p-4 xl:col-span-5">
+            <div className="flex items-center gap-2">
+              <Palette size={15} className="text-accent" />
+              <h2 className="text-sm font-semibold tracking-tight text-ink">
+                {copy.appearance.title}
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-muted">{copy.appearance.hint}</p>
+            <div className="mt-3">
+              <ThemeSwitcher />
+            </div>
+          </section>
+          <section className="col-span-12 rounded-xl border border-line bg-surface p-4 xl:col-span-7">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={15} className="text-accent" />
+              <h2 className="text-sm font-semibold tracking-tight text-ink">This computer</h2>
+            </div>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              {copy.protection.protectedOnDevice}. {copy.protection.desktopStorage}
+            </p>
+            <div className="mt-3 flex min-h-[20px] flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+              <SyncStatusLabel status={uiStatus} variant="card" />
+              {lastActivity ? (
+                <span className="text-xs text-muted">
+                  Last sync {formatTime(lastActivity.receivedAt)} ·{" "}
+                  {copy.changes.count(lastActivity.acceptedChanges)}
+                </span>
+              ) : null}
+            </div>
+          </section>
+        </div>
+
         <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-muted">
           <span className="inline-flex items-center gap-2 text-ink">
             <span
@@ -589,7 +626,7 @@ export function SyncView({
                     2
                   </span>
                   <span>
-                    On your phone, open <span className="font-medium text-ink">Sync</span>, choose{" "}
+                    On your phone, open <span className="font-medium text-ink">Settings</span>, choose{" "}
                     <span className="font-medium text-ink">Desktop sync</span>, then tap{" "}
                     <span className="font-medium text-ink">Scan desktop QR code</span>.
                   </span>
