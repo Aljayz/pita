@@ -14,40 +14,31 @@ import {
 import { formatMinor } from "@pita/shared-schema/currency";
 import { plainError } from "@pita/ui-tokens";
 import { parseUserAmountToMinor } from "@pita/shared-schema/finance";
+import { DropdownSelect, type DropdownOption } from "../src/components/dropdown-select";
 import { createAccount } from "../src/domain/writes";
 import type { NewAccountInput } from "../src/domain/types";
 import { useTheme } from "../src/theme/theme";
 
-const INSTITUTION_KINDS = ["bank", "ewallet", "cash", "credit", "investment", "other"] as const;
-const ACCOUNT_TYPES = ["checking", "savings", "ewallet", "cash", "credit_card", "loan"] as const;
+const INSTITUTION_KINDS: readonly DropdownOption<NewAccountInput["institutionKind"]>[] = [
+  { value: "bank", label: "Bank" },
+  { value: "ewallet", label: "Ewallet" },
+  { value: "cash", label: "Cash" },
+  { value: "credit", label: "Credit" },
+  { value: "investment", label: "Investment" },
+  { value: "other", label: "Other" },
+];
+
+const ACCOUNT_TYPES: readonly DropdownOption<NewAccountInput["accountType"]>[] = [
+  { value: "checking", label: "Checking" },
+  { value: "savings", label: "Savings" },
+  { value: "ewallet", label: "Ewallet" },
+  { value: "cash", label: "Cash" },
+  { value: "credit_card", label: "Credit Card" },
+  { value: "loan", label: "Loan" },
+];
 
 function FieldLabel({ children }: { children: string }) {
   return <Text className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</Text>;
-}
-
-function Pill({
-  label,
-  active,
-  onPress,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      className={`rounded-lg border px-3 py-2 active:opacity-75 ${
-        active ? "border-accent bg-accent-soft" : "border-line bg-surface"
-      }`}
-    >
-      <Text className={`text-sm font-medium capitalize ${active ? "text-accent" : "text-ink"}`}>
-        {label.replace("_", " ")}
-      </Text>
-    </Pressable>
-  );
 }
 
 export default function AccountFormScreen() {
@@ -138,16 +129,14 @@ export default function AccountFormScreen() {
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Institution name"
               />
-              <View className="flex-row flex-wrap gap-2">
-                {INSTITUTION_KINDS.map((option) => (
-                  <Pill
-                    key={option}
-                    label={option}
-                    active={institutionKind === option}
-                    onPress={() => setInstitutionKind(option)}
-                  />
-                ))}
-              </View>
+              <DropdownSelect
+                title="Institution or source"
+                value={institutionKind}
+                options={INSTITUTION_KINDS}
+                onChange={(next) => {
+                  if (next !== null) setInstitutionKind(next);
+                }}
+              />
             </View>
 
             <View className="gap-2">
@@ -161,16 +150,14 @@ export default function AccountFormScreen() {
                 className="rounded-xl border border-line bg-surface px-4 py-3 text-base text-ink"
                 accessibilityLabel="Account name"
               />
-              <View className="flex-row flex-wrap gap-2">
-                {ACCOUNT_TYPES.map((option) => (
-                  <Pill
-                    key={option}
-                    label={option}
-                    active={accountType === option}
-                    onPress={() => setAccountType(option)}
-                  />
-                ))}
-              </View>
+              <DropdownSelect
+                title="Account name"
+                value={accountType}
+                options={ACCOUNT_TYPES}
+                onChange={(next) => {
+                  if (next !== null) setAccountType(next);
+                }}
+              />
             </View>
 
             <View className="gap-2">

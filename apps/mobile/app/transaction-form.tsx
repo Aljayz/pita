@@ -32,6 +32,7 @@ import {
   listCategories,
   parseLocalDateInput,
 } from "../src/domain/queries";
+import { DropdownSelect } from "../src/components/dropdown-select";
 import { prepareReceiptFromBase64, type PreparedReceipt } from "../src/domain/receipts";
 import { createTransaction, updateTransaction } from "../src/domain/writes";
 import type {
@@ -57,32 +58,6 @@ function nextSplitKey(): string {
 
 function SectionTitle({ children }: { children: string }) {
   return <Text className="text-xs font-semibold uppercase tracking-wide text-muted">{children}</Text>;
-}
-
-function ChoiceChip({
-  label,
-  active,
-  onPress,
-  color,
-}: {
-  label: string;
-  active: boolean;
-  onPress: () => void;
-  color?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      className={`flex-row items-center gap-1.5 rounded-lg border px-3 py-2 active:opacity-75 ${
-        active ? "border-accent bg-accent-soft" : "border-line bg-surface"
-      }`}
-    >
-      {color ? <View className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: color }} /> : null}
-      <Text className={`text-sm font-medium ${active ? "text-accent" : "text-ink"}`}>{label}</Text>
-    </Pressable>
-  );
 }
 
 export default function TransactionFormScreen() {
@@ -469,21 +444,19 @@ export default function TransactionFormScreen() {
             <View className="gap-2">
               <SectionTitle>Account</SectionTitle>
               {accounts.length > 0 ? (
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 8 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {accounts.map((account) => (
-                    <ChoiceChip
-                      key={account.id}
-                      label={`${account.name} · ${account.currencyCode}`}
-                      active={accountId === account.id}
-                      onPress={() => setAccountId(account.id)}
-                    />
-                  ))}
-                </ScrollView>
+                <DropdownSelect
+                  title="Account"
+                  value={accountId || null}
+                  options={accounts.map((account) => ({
+                    value: account.id,
+                    label: `${account.name} · ${account.currencyCode}`,
+                  }))}
+                  onChange={(next) => {
+                    if (next !== null) setAccountId(next);
+                  }}
+                  placeholder="Select account"
+                  searchable={accounts.length > 6}
+                />
               ) : (
                 <Text className="text-sm text-muted">Add an account to continue.</Text>
               )}
@@ -491,17 +464,19 @@ export default function TransactionFormScreen() {
 
             <View className="gap-2">
               <SectionTitle>Category</SectionTitle>
-              <View className="flex-row flex-wrap gap-2">
-                {eligibleCategories.map((category) => (
-                  <ChoiceChip
-                    key={category.id}
-                    label={category.name}
-                    color={category.colorHex}
-                    active={categoryId === category.id}
-                    onPress={() => setCategoryId(category.id)}
-                  />
-                ))}
-              </View>
+              <DropdownSelect
+                title="Category"
+                value={categoryId}
+                options={eligibleCategories.map((category) => ({
+                  value: category.id,
+                  label: category.name,
+                  color: category.colorHex,
+                }))}
+                onChange={setCategoryId}
+                placeholder={eligibleCategories.length === 0 ? "No categories" : "Select category"}
+                disabled={eligibleCategories.length === 0}
+                searchable={eligibleCategories.length > 6}
+              />
             </View>
 
             <View className="gap-2">
@@ -629,22 +604,18 @@ export default function TransactionFormScreen() {
                           style={{ fontVariant: ["tabular-nums"] }}
                           accessibilityLabel={`Split ${index + 1} amount`}
                         />
-                        <ScrollView
-                          horizontal
-                          showsHorizontalScrollIndicator={false}
-                          contentContainerStyle={{ gap: 6 }}
-                          keyboardShouldPersistTaps="handled"
-                        >
-                          {eligibleCategories.map((category) => (
-                            <ChoiceChip
-                              key={category.id}
-                              label={category.name}
-                              color={category.colorHex}
-                              active={split.categoryId === category.id}
-                              onPress={() => updateSplit(split.key, { categoryId: category.id })}
-                            />
-                          ))}
-                        </ScrollView>
+                        <DropdownSelect
+                          title={`Split ${index + 1} category`}
+                          value={split.categoryId}
+                          options={eligibleCategories.map((category) => ({
+                            value: category.id,
+                            label: category.name,
+                            color: category.colorHex,
+                          }))}
+                          onChange={(next) => updateSplit(split.key, { categoryId: next })}
+                          placeholder="Select category"
+                          searchable={eligibleCategories.length > 6}
+                        />
                       </View>
                     ))}
                     <Pressable
