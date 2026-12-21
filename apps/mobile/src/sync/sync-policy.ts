@@ -125,6 +125,11 @@ export function shouldShowPendingChanges(mode: string, pendingCount: number): bo
   return mode !== "local_only" && pendingCount > 0;
 }
 
+/** The Settings gear shows an amber dot only while desktop sync is waiting. */
+export function shouldShowSettingsSyncDot(mode: string, status: SyncUiStatus): boolean {
+  return mode !== "local_only" && status === "disconnected";
+}
+
 export function desktopEventsUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   if (/^https:\/\//i.test(trimmed)) {

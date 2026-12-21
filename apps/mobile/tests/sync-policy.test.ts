@@ -18,6 +18,7 @@ import {
   resolveSyncUiStatus,
   retryBackoffMs,
   shouldShowPendingChanges,
+  shouldShowSettingsSyncDot,
   shouldShowSyncing,
   shouldStampLastSynced,
   syncUiHoldRemainingMs,
@@ -198,6 +199,13 @@ describe("quiet sync status labels", () => {
     expect(shouldShowPendingChanges("tailscale_only", 3)).toBe(true);
     expect(shouldShowPendingChanges("tailscale_only", 0)).toBe(false);
     expect(shouldShowPendingChanges("local_only", 3)).toBe(false);
+  });
+
+  it("shows the Settings gear dot only while desktop sync is waiting", () => {
+    expect(shouldShowSettingsSyncDot("tailscale_only", "disconnected")).toBe(true);
+    expect(shouldShowSettingsSyncDot("tailscale_only", "connected")).toBe(false);
+    expect(shouldShowSettingsSyncDot("tailscale_only", "syncing")).toBe(false);
+    expect(shouldShowSettingsSyncDot("local_only", "disconnected")).toBe(false);
   });
 });
 

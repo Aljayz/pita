@@ -47,7 +47,7 @@ export function SyncStatusLabel({
 
   const labelClassName = hero
     ? "flex-1 text-[11px] text-accent-foreground/80"
-    : "text-xs font-medium text-ink";
+    : "text-xs font-medium text-muted";
 
   return (
     <View

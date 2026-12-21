@@ -3,6 +3,7 @@ import { copy } from "@pita/ui-tokens";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
+import { SettingsGearButton } from "../src/components/settings-button";
 import { initializePitaDatabase } from "../src/db/startup";
 import { getSyncMode } from "../src/lib/prefs";
 import { syncBackgroundTaskForMode } from "../src/sync/background-task";
@@ -93,12 +94,24 @@ function RootNavigator() {
           contentStyle: { backgroundColor: palette.canvas },
         }}
       >
-        <Stack.Screen name="index" options={{ title: "Overview" }} />
-        <Stack.Screen name="transactions" options={{ title: "Transactions" }} />
-        <Stack.Screen name="budgets" options={{ title: "Budgets" }} />
-        <Stack.Screen name="bills" options={{ title: "Bills" }} />
+        <Stack.Screen
+          name="index"
+          options={{ title: "Overview", headerRight: () => <SettingsGearButton /> }}
+        />
+        <Stack.Screen
+          name="transactions"
+          options={{ title: "Ledger", headerRight: () => <SettingsGearButton /> }}
+        />
+        <Stack.Screen
+          name="budgets"
+          options={{ title: "Budgets", headerRight: () => <SettingsGearButton /> }}
+        />
+        <Stack.Screen
+          name="bills"
+          options={{ title: "Bills", headerRight: () => <SettingsGearButton /> }}
+        />
         <Stack.Screen name="transfers" options={{ title: "Transfers" }} />
-        <Stack.Screen name="settings/sync" options={{ title: "Sync" }} />
+        <Stack.Screen name="settings/sync" options={{ title: "Settings" }} />
         <Stack.Screen
           name="transaction-form"
           options={{ title: "New transaction", presentation: "modal" }}

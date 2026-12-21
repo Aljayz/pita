@@ -34,7 +34,6 @@ import {
   type ThemePreference,
 } from "@pita/ui-tokens";
 import type { SyncMode } from "@pita/sync-core";
-import { BottomNav } from "../../src/components/bottom-nav";
 import { SyncStatusLabel } from "../../src/components/sync-status-label";
 import { listSyncCursors } from "../../src/domain/queries";
 import type { SyncCursorView } from "../../src/domain/types";
@@ -127,7 +126,7 @@ function SecretInput({
   );
 }
 
-export default function SyncSettingsScreen() {
+export default function SettingsScreen() {
   const { palette, preference, setPreference } = useTheme();
   const [deviceId, setDeviceId] = useState("");
   const [cursors, setCursors] = useState<SyncCursorView[]>([]);
@@ -755,7 +754,6 @@ export default function SyncSettingsScreen() {
           ) : null}
         </View>
       </ScrollView>
-      <BottomNav />
 
       <Modal
         visible={scannerOpen}
