@@ -58,11 +58,34 @@ pnpm install
 
 ### Mobile
 
-Start the Expo development server:
+Start the Expo development server over your local network (Wi-Fi):
 
 ```bash
-pnpm --filter @pita/mobile start
+pnpm --filter @pita/mobile start:lan
 ```
+
+Start Metro so a phone on the same Tailscale tailnet can reach it:
+
+```bash
+pnpm --filter @pita/mobile start:tailscale
+```
+
+This sets `REACT_NATIVE_PACKAGER_HOSTNAME` to the machine's Tailscale IPv4 address (for example `100.x.x.x`) and keeps Metro listening on all interfaces. To use a specific address or hostname, run:
+
+```bash
+pnpm --filter @pita/mobile start:wireless -- 192.168.1.50
+```
+
+`start` is an alias for `start:lan`. In every wireless mode, Expo starts Metro in development-build mode (`--dev-client`) and listens on port `8081`.
+
+To connect a physical phone:
+
+1. Build and install the development build once: `pnpm --filter @pita/mobile android` over USB, `pnpm --filter @pita/mobile ios`, or an EAS development build with `pnpm development:android` or `pnpm development:ios`. Rebuild the app after `expo-dev-client` is added or changed.
+2. Put the phone on the same Wi-Fi network, or connect both devices to Tailscale.
+3. Start Metro with `start:lan` or `start:tailscale`.
+4. Open the development build on the phone. Enter the URL shown by Expo or the script (`http://<ip>:8081`), or scan the QR code. For Tailscale, use the printed Tailscale URL.
+
+If the phone cannot connect, allow TCP port `8081` through the host firewall (for example `ufw allow 8081/tcp`, or allow it on the `tailscale0` interface).
 
 Build and run the native Android app:
 
@@ -113,6 +136,7 @@ The desktop app binds to `PITA_TAILSCALE_BIND`, or to all interfaces on port `47
 | `PITA_DB_KEY_HEX` | Desktop | Optional 64-character hex key for the encrypted database. A key is generated in the Stronghold vault if unset. |
 | `PITA_VAULT_PASSWORD` | Desktop | Optional password for the Stronghold vault. A development default is used when unset. |
 | `TAURI_DEV_HOST` | Desktop | Optional host for Vite development. |
+| `REACT_NATIVE_PACKAGER_HOSTNAME` | Mobile | Optional hostname or IP that Metro puts in dev server URLs. Set by `start:tailscale` and `start:wireless`. |
 
 Do not commit `.env` files or secrets.
 
@@ -123,6 +147,8 @@ Do not commit `.env` files or secrets.
 | `pnpm typecheck` | Run TypeScript checks across all workspaces. |
 | `pnpm test` | Run unit tests in workspaces that define them. |
 | `pnpm build` | Run available workspace builds, including the desktop frontend. |
+| `pnpm development:android` | Build an EAS development client for Android (development profile). |
+| `pnpm development:ios` | Build an EAS development client for iOS (development profile). |
 | `pnpm release:desktop` | Build the desktop app with Tauri. |
 | `pnpm release:android:apk` | Build a local Android release APK. |
 | `pnpm release:android:aab` | Build a local Android release AAB. |
