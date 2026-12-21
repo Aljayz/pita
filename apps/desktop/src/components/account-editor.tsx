@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { plainError } from "@pita/ui-tokens";
-import { createAccount } from "../api";
-import { tryParseAmount } from "../format";
+import { createAccount, updateAccount, type AccountView } from "../api";
+import { minorToInput, tryParseAmount } from "../format";
 import { Button, ErrorBanner, Field, Input, Modal, Select } from "./primitives";
 
 const INSTITUTION_KINDS = ["bank", "ewallet", "cash", "credit", "investment", "other"] as const;
@@ -9,13 +9,16 @@ const ACCOUNT_TYPES = ["checking", "savings", "ewallet", "cash", "credit_card", 
 
 export function AccountEditor({
   open,
+  account = null,
   onClose,
   onSaved,
 }: {
   open: boolean;
+  account?: AccountView | null;
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
+  const editing = Boolean(account);
   const [institutionName, setInstitutionName] = useState("");
   const [institutionKind, setInstitutionKind] = useState<string>("bank");
   const [accountName, setAccountName] = useState("");
@@ -28,15 +31,25 @@ export function AccountEditor({
 
   useEffect(() => {
     if (!open) return;
-    setInstitutionName("");
-    setInstitutionKind("bank");
-    setAccountName("");
-    setAccountType("checking");
-    setCurrencyCode("PHP");
-    setOpeningText("0");
-    setIncludeInNetWorth(true);
+    setInstitutionName(account?.institutionName ?? "");
+    setInstitutionKind(
+      account && (INSTITUTION_KINDS as readonly string[]).includes(account.institutionKind)
+        ? account.institutionKind
+        : "bank",
+    );
+    setAccountName(account?.name ?? "");
+    setAccountType(
+      account && (ACCOUNT_TYPES as readonly string[]).includes(account.accountType)
+        ? account.accountType
+        : "checking",
+    );
+    setCurrencyCode(account?.currencyCode ?? "PHP");
+    setOpeningText(
+      account ? minorToInput(account.openingBalanceMinor, account.currencyCode) : "0",
+    );
+    setIncludeInNetWorth(account ? account.includeInNetWorth === 1 : true);
     setError(null);
-  }, [open]);
+  }, [open, account]);
 
   const currency = currencyCode.trim().toUpperCase();
   const parsed =
@@ -65,16 +78,29 @@ export function AccountEditor({
     }
     setSaving(true);
     try {
-      await createAccount({
-        institutionName: institutionName.trim(),
-        institutionKind,
-        accountName: accountName.trim(),
-        accountType,
-        currencyCode: currency,
-        openingBalanceMinor: parsed.minor,
-        includeInNetWorth,
-      });
-      onSaved("Account added.");
+      if (account) {
+        await updateAccount(account.id, {
+          institutionName: institutionName.trim(),
+          institutionKind,
+          accountName: accountName.trim(),
+          accountType,
+          currencyCode: currency,
+          openingBalanceMinor: parsed.minor,
+          includeInNetWorth,
+        });
+        onSaved("Account updated.");
+      } else {
+        await createAccount({
+          institutionName: institutionName.trim(),
+          institutionKind,
+          accountName: accountName.trim(),
+          accountType,
+          currencyCode: currency,
+          openingBalanceMinor: parsed.minor,
+          includeInNetWorth,
+        });
+        onSaved("Account added.");
+      }
     } catch (saveError) {
       setError(plainError(saveError, "Could not save the account. Check the details and try again."));
     } finally {
@@ -85,8 +111,12 @@ export function AccountEditor({
   return (
     <Modal
       open={open}
-      title="Add account"
-      subtitle="Add a bank, e-wallet or cash account and its starting balance."
+      title={editing ? "Edit account" : "Add account"}
+      subtitle={
+        editing
+          ? "Update the account details. Only changed fields sync to your other devices."
+          : "Add a bank, e-wallet or cash account and its starting balance."
+      }
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -97,7 +127,7 @@ export function AccountEditor({
             Cancel
           </Button>
           <Button variant="primary" onClick={() => void handleSave()} loading={saving}>
-            Save account
+            {editing ? "Save changes" : "Save account"}
           </Button>
         </>
       }

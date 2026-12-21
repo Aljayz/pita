@@ -303,6 +303,79 @@ pub fn create_recurring_bill(
     })
 }
 
+#[tauri::command]
+pub fn update_account(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    input: workbench::UpdateAccountInput,
+) -> Result<workbench::UpdateResult, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::update_account(conn, device, &id, input)
+    })
+}
+
+#[tauri::command]
+pub fn delete_account(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<workbench::UpdateResult, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::delete_account(conn, device, &id)
+    })
+}
+
+#[tauri::command]
+pub fn create_transfer(
+    state: State<'_, Arc<AppState>>,
+    input: workbench::CreateTransferInput,
+) -> Result<String, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::create_transfer(conn, device, input)
+    })
+}
+
+#[tauri::command]
+pub fn mark_bill_paid(
+    state: State<'_, Arc<AppState>>,
+    bill_id: String,
+    paid_at: i64,
+    occurred_at: i64,
+) -> Result<workbench::MarkBillPaidResult, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::mark_bill_paid(conn, device, &bill_id, paid_at, occurred_at)
+    })
+}
+
+#[tauri::command]
+pub fn set_recurring_bill_paused(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+    paused: bool,
+) -> Result<workbench::UpdateResult, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::set_recurring_bill_paused(conn, device, &id, paused)
+    })
+}
+
+#[tauri::command]
+pub fn delete_recurring_bill(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<workbench::SoftDeleteResult, String> {
+    with_mutation_conn(state.inner(), |conn, device| {
+        workbench::delete_recurring_bill(conn, device, &id)
+    })
+}
+
+#[tauri::command]
+pub fn list_bill_payment_transactions(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<workbench::BillPaymentTransactionView>, String> {
+    with_conn(state.inner(), |conn, _device| {
+        workbench::list_bill_payment_transactions(conn)
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Local P2P sync control panel commands
 // ---------------------------------------------------------------------------
