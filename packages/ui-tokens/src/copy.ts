@@ -38,6 +38,7 @@ export const copy = {
   sync: {
     waitingForDesktop: "Waiting for your desktop",
     syncingChanges: "Syncing changes…",
+    syncingNow: "Syncing…",
     needsAttention: "Sync needs attention",
     syncedAt(time: string): string {
       return `Synced ${time}`;

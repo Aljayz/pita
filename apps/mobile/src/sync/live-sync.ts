@@ -9,7 +9,7 @@ import { getDesktopSyncUrl, getSyncMode } from "../lib/prefs";
 import { getPairingSecret } from "../lib/secure-store";
 import { connectDesktopEvents, type DesktopEventsHandle } from "./desktop-events";
 import { syncReceiptMediaToTransfer } from "./media-sync";
-import { createDesktopP2PClient } from "./p2p-client";
+import { createDesktopP2PClient, desktopPeerKey } from "./p2p-client";
 import { createMobileSyncEngine } from "./sync-engine";
 import {
   HEARTBEAT_INTERVAL_MS,
@@ -19,10 +19,13 @@ import {
   hasSyncActivity,
   isNetworkOnline,
   remainingVisibleMs,
+  resolveSyncUiStatus,
   retryBackoffMs,
   shouldShowSyncing,
   shouldStampLastSynced,
+  syncUiHoldRemainingMs,
   type SyncTriggerReason,
+  type SyncUiStatus,
 } from "./sync-policy";
 
 /**
@@ -71,6 +74,10 @@ export interface LiveSyncSnapshot {
   lastError: string | null;
   /** True while the authenticated desktop change stream is connected. */
   streamConnected: boolean;
+  /** Quiet UI connection state derived from the stream and recent syncs. */
+  uiStatus: SyncUiStatus;
+  /** Local outbox changes newer than the desktop push cursor. */
+  pendingCount: number;
 }
 
 let snapshot: LiveSyncSnapshot = {
@@ -81,6 +88,8 @@ let snapshot: LiveSyncSnapshot = {
   lastResult: null,
   lastError: null,
   streamConnected: false,
+  uiStatus: "disconnected",
+  pendingCount: 0,
 };
 
 const listeners = new Set<() => void>();
@@ -133,6 +142,8 @@ let realtimeHandle: DesktopEventsHandle | null = null;
 let realtimeKey: string | null = null;
 let localChangeTimer: ReturnType<typeof setTimeout> | null = null;
 let loopCleanup: (() => void) | null = null;
+let lastConnectedAt: number | null = null;
+let uiStatusTimer: ReturnType<typeof setTimeout> | null = null;
 
 function emptyDesktopSummary(baseUrl = ""): DesktopSyncSummary {
   return {
@@ -166,7 +177,9 @@ function resetBackoff(): void {
 function setStreamConnected(connected: boolean): void {
   if (eventsConnected === connected) return;
   eventsConnected = connected;
+  if (connected) lastConnectedAt = Date.now();
   updateSnapshot({ streamConnected: connected });
+  refreshSyncUiStatus();
 }
 
 function closeRealtimeConnection(): void {
@@ -261,15 +274,64 @@ function countPendingOutbox(peerKey: string): number {
   }
 }
 
+/**
+ * Refresh the local outbox count shown as secondary sync info. Counts only
+ * local changes newer than the desktop push cursor, so the pill disappears
+ * when the phone is caught up.
+ */
+export function refreshPendingCount(baseUrl?: string): void {
+  if (getSyncMode() === "local_only") {
+    updateSnapshot({ pendingCount: 0 });
+    return;
+  }
+  const url = (baseUrl ?? getDesktopSyncUrl()).trim().replace(/\/+$/, "");
+  if (!/^https?:\/\/[^/\s]+/i.test(url)) {
+    updateSnapshot({ pendingCount: 0 });
+    return;
+  }
+  updateSnapshot({ pendingCount: countPendingOutbox(desktopPeerKey(url)) });
+}
+
+function currentSyncUiInput() {
+  return {
+    mode: snapshot.mode,
+    status: snapshot.status,
+    streamConnected: snapshot.streamConnected,
+    online,
+    lastConnectedAt,
+    now: Date.now(),
+  } as const;
+}
+
+/**
+ * Recompute the quiet UI state and schedule the cooldown expiry that moves
+ * "Synced" to "Waiting..." after the desktop stops answering.
+ */
+function refreshSyncUiStatus(): void {
+  const input = currentSyncUiInput();
+  const next = resolveSyncUiStatus(input);
+  if (snapshot.uiStatus !== next) updateSnapshot({ uiStatus: next });
+  if (uiStatusTimer) {
+    clearTimeout(uiStatusTimer);
+    uiStatusTimer = null;
+  }
+  const holdMs = syncUiHoldRemainingMs(input);
+  if (holdMs > 0) {
+    uiStatusTimer = setTimeout(() => {
+      uiStatusTimer = null;
+      refreshSyncUiStatus();
+    }, holdMs);
+  }
+}
+
 async function executeLiveSync(
   options: RunLiveSyncOptions,
 ): Promise<LiveSyncResult | null> {
   const mode = options.mode ?? getSyncMode();
   if (mode === "local_only") {
     closeRealtimeConnection();
-    if (snapshot.mode !== mode || snapshot.status !== "idle") {
-      updateSnapshot({ mode, status: "idle", startedAt: null, lastError: null });
-    }
+    updateSnapshot({ mode, status: "idle", startedAt: null, lastError: null, pendingCount: 0 });
+    refreshSyncUiStatus();
     if (options.manual) {
       throw new Error("Sync is off. Choose Desktop sync to turn it on.");
     }
@@ -277,6 +339,7 @@ async function executeLiveSync(
   }
   if (snapshot.mode !== mode) {
     updateSnapshot({ mode });
+    refreshSyncUiStatus();
   }
 
   const desktopUrl = (options.desktopUrl ?? getDesktopSyncUrl()).trim().replace(/\/+$/, "");
@@ -323,6 +386,7 @@ async function executeLiveSync(
       showTimer = null;
       shownAt = Date.now();
       updateSnapshot({ status: "syncing", startedAt, lastError: null });
+      refreshSyncUiStatus();
     }, SYNC_STATUS_DELAY_MS);
   }
 
@@ -341,6 +405,7 @@ async function executeLiveSync(
     const pull = await engine.pullFromPeer(client.peerKey, client);
     const media = await syncReceiptMediaToTransfer(client, `desktop:${client.baseUrl}`);
     const push = await engine.pushToPeer(client.peerKey, client);
+    const pendingAfter = countPendingOutbox(client.peerKey);
     const desktop: DesktopSyncSummary = {
       peerKey: client.peerKey,
       baseUrl: client.baseUrl,
@@ -378,13 +443,16 @@ async function executeLiveSync(
 
     await finishVisibleDelay();
     resetBackoff();
+    lastConnectedAt = completedAt;
     updateSnapshot({
       status: "success",
       startedAt: null,
       lastSyncedAt: stamp ? completedAt : snapshot.lastSyncedAt,
       lastResult: resultChanged ? result : snapshot.lastResult,
       lastError: "",
+      pendingCount: pendingAfter,
     });
+    refreshSyncUiStatus();
     return result;
   } catch (error) {
     consecutiveFailures += 1;
@@ -394,7 +462,9 @@ async function executeLiveSync(
       status: "error",
       startedAt: null,
       lastError: errorMessage(error),
+      pendingCount: countPendingOutbox(client.peerKey),
     });
+    refreshSyncUiStatus();
     throw error;
   }
 }
@@ -443,6 +513,7 @@ export function triggerLiveSync(options: TriggerLiveSyncOptions = {}): void {
     return;
   }
   if (reason === "pairing") {
+    refreshPendingCount();
     void refreshRealtimeConnection(true);
   }
   void runLiveP2PSync({
@@ -468,6 +539,8 @@ export function startLiveSyncLoop(
   online = null;
   const initialMode = getSyncMode();
   if (snapshot.mode !== initialMode) updateSnapshot({ mode: initialMode });
+  refreshPendingCount();
+  refreshSyncUiStatus();
 
   const handleNetwork = (state: Network.NetworkState): void => {
     if (stopped) return;
@@ -476,8 +549,10 @@ export function startLiveSyncLoop(
     online = nowOnline;
     if (!nowOnline) {
       closeRealtimeConnection();
+      refreshSyncUiStatus();
       return;
     }
+    refreshSyncUiStatus();
     if (wasOffline) {
       resetBackoff();
       if (foreground) {
@@ -530,7 +605,12 @@ export function startLiveSyncLoop(
       clearTimeout(localChangeTimer);
       localChangeTimer = null;
     }
+    lastConnectedAt = null;
     closeRealtimeConnection();
+    if (uiStatusTimer) {
+      clearTimeout(uiStatusTimer);
+      uiStatusTimer = null;
+    }
     if (loopCleanup === cleanup) loopCleanup = null;
   };
   loopCleanup = cleanup;
@@ -540,5 +620,6 @@ export function startLiveSyncLoop(
 // Any local outbox commit (transaction, account, budget, bill, transfer or
 // receipt metadata) schedules a debounced push.
 onLocalOutboxWrite(() => {
+  refreshPendingCount();
   triggerLiveSync({ reason: "local_change" });
 });

@@ -4,18 +4,23 @@ import {
   LOCAL_CHANGE_DEBOUNCE_MS,
   RETRY_BASE_MS,
   RETRY_MAX_MS,
+  SYNC_CONNECTED_COOLDOWN_MS,
   SYNC_MIN_VISIBLE_MS,
   SYNC_STATUS_DELAY_MS,
   WS_RECONNECT_BASE_MS,
   WS_RECONNECT_MAX_MS,
   desktopEventsUrl,
+  getSyncLabel,
   hasSyncActivity,
   isChangesAvailableMessage,
   isNetworkOnline,
   remainingVisibleMs,
+  resolveSyncUiStatus,
   retryBackoffMs,
+  shouldShowPendingChanges,
   shouldShowSyncing,
   shouldStampLastSynced,
+  syncUiHoldRemainingMs,
   wsReconnectDelayMs,
 } from "../src/sync/sync-policy";
 
@@ -25,9 +30,12 @@ describe("sync timing policy", () => {
     expect(LOCAL_CHANGE_DEBOUNCE_MS).toBeLessThanOrEqual(1000);
     expect(HEARTBEAT_INTERVAL_MS).toBeGreaterThanOrEqual(60_000);
     expect(HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(120_000);
-    expect(SYNC_STATUS_DELAY_MS).toBe(300);
+    expect(SYNC_STATUS_DELAY_MS).toBeGreaterThanOrEqual(500);
+    expect(SYNC_STATUS_DELAY_MS).toBeLessThanOrEqual(800);
     expect(SYNC_MIN_VISIBLE_MS).toBeGreaterThanOrEqual(600);
     expect(SYNC_MIN_VISIBLE_MS).toBeLessThanOrEqual(800);
+    expect(SYNC_CONNECTED_COOLDOWN_MS).toBeGreaterThanOrEqual(1_000);
+    expect(SYNC_CONNECTED_COOLDOWN_MS).toBeLessThanOrEqual(2_000);
   });
 
   it("uses exponential retry backoff capped at the maximum", () => {
@@ -96,6 +104,100 @@ describe("sync status visibility", () => {
     expect(
       shouldStampLastSynced({ manual: true, lastSyncedAt: 1234, hasActivity: false }),
     ).toBe(true);
+  });
+});
+
+const baseUiInput = {
+  mode: "tailscale_only" as const,
+  status: "idle" as const,
+  streamConnected: false,
+  online: true,
+  lastConnectedAt: null,
+  now: 10_000,
+};
+
+describe("quiet sync status labels", () => {
+  it("maps connected, disconnected and syncing to stable labels", () => {
+    expect(getSyncLabel("connected")).toBe("Synced");
+    expect(getSyncLabel("disconnected")).toBe("Waiting...");
+    expect(getSyncLabel("syncing")).toBeNull();
+  });
+
+  it("hides the label while syncing and waits when offline", () => {
+    expect(
+      resolveSyncUiStatus({ ...baseUiInput, status: "syncing", streamConnected: true }),
+    ).toBe("syncing");
+    expect(resolveSyncUiStatus({ ...baseUiInput, online: false })).toBe("disconnected");
+    expect(resolveSyncUiStatus({ ...baseUiInput, mode: "local_only" })).toBe("disconnected");
+  });
+
+  it("shows connected only while the stream is healthy or within cooldown", () => {
+    expect(
+      resolveSyncUiStatus({ ...baseUiInput, status: "success", streamConnected: true }),
+    ).toBe("connected");
+    expect(
+      resolveSyncUiStatus({
+        ...baseUiInput,
+        status: "success",
+        streamConnected: false,
+        lastConnectedAt: 9_500,
+      }),
+    ).toBe("connected");
+    expect(
+      resolveSyncUiStatus({
+        ...baseUiInput,
+        status: "success",
+        streamConnected: false,
+        lastConnectedAt: 7_000,
+      }),
+    ).toBe("disconnected");
+    expect(
+      resolveSyncUiStatus({
+        ...baseUiInput,
+        status: "error",
+        streamConnected: true,
+        lastConnectedAt: 9_500,
+      }),
+    ).toBe("connected");
+    expect(
+      resolveSyncUiStatus({ ...baseUiInput, status: "error", streamConnected: true }),
+    ).toBe("disconnected");
+  });
+
+  it("schedules the cooldown expiry only for held connected states", () => {
+    expect(
+      syncUiHoldRemainingMs({
+        ...baseUiInput,
+        status: "success",
+        streamConnected: false,
+        lastConnectedAt: 9_500,
+      }),
+    ).toBe(1_000);
+    expect(
+      syncUiHoldRemainingMs({
+        ...baseUiInput,
+        status: "success",
+        streamConnected: true,
+        lastConnectedAt: 9_500,
+      }),
+    ).toBe(0);
+    expect(
+      syncUiHoldRemainingMs({ ...baseUiInput, online: false, lastConnectedAt: 9_500 }),
+    ).toBe(0);
+    expect(
+      syncUiHoldRemainingMs({
+        ...baseUiInput,
+        status: "success",
+        streamConnected: false,
+        lastConnectedAt: 7_000,
+      }),
+    ).toBe(0);
+  });
+
+  it("shows pending changes only when desktop sync is on", () => {
+    expect(shouldShowPendingChanges("tailscale_only", 3)).toBe(true);
+    expect(shouldShowPendingChanges("tailscale_only", 0)).toBe(false);
+    expect(shouldShowPendingChanges("local_only", 3)).toBe(false);
   });
 });
 
