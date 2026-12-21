@@ -881,6 +881,7 @@ export function TransactionsView({
       <TransactionEditor
         open={editor.open}
         transactionId={editor.id}
+        initialCategoryId={categoryFilter || null}
         accounts={accounts}
         categories={categories}
         onClose={() => setEditor({ open: false, id: null })}
