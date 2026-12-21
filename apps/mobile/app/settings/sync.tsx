@@ -888,6 +888,13 @@ export default function SyncSettingsScreen() {
               );
             })}
           </View>
+          {mode !== "local_only" ? (
+            <Text className="text-[11px] leading-4 text-muted">
+              Background sync runs while the phone is locked. While sync is on, Pita keeps a
+              device-only copy of the database key that works after the first unlock. Turn sync
+              off to remove that copy.
+            </Text>
+          ) : null}
         </View>
 
         <View className="gap-3 rounded-xl border border-line bg-surface p-4">

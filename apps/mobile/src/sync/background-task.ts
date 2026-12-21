@@ -3,6 +3,7 @@ import * as TaskManager from "expo-task-manager";
 import { Platform } from "react-native";
 import type { SyncMode } from "@pita/sync-core";
 import { initializePitaDatabase } from "../db/startup";
+import { provisionBackgroundSqlCipherKey, removeBackgroundSqlCipherKey } from "../lib/db-key";
 import { getSyncMode } from "../lib/prefs";
 import { runLiveP2PSync } from "./live-sync";
 
@@ -17,8 +18,9 @@ if (Platform.OS !== "web") {
     try {
       if (getSyncMode() !== "local_only") {
         // Headless background launches may not mount the root layout, so the
-        // encrypted database must be opened explicitly before syncing.
-        await initializePitaDatabase();
+        // encrypted database must be opened explicitly with the device-only
+        // background key copy before syncing.
+        await initializePitaDatabase({ background: true });
         await runLiveP2PSync();
       }
       return BackgroundTask.BackgroundTaskResult.Success;
@@ -37,10 +39,15 @@ export async function syncBackgroundTaskForMode(mode?: SyncMode): Promise<boolea
       if (await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK)) {
         await BackgroundTask.unregisterTaskAsync(BACKGROUND_SYNC_TASK);
       }
+      await removeBackgroundSqlCipherKey();
       return false;
     }
     const status = await BackgroundTask.getStatusAsync();
-    if (status !== BackgroundTask.BackgroundTaskStatus.Available) return false;
+    if (status !== BackgroundTask.BackgroundTaskStatus.Available) {
+      await removeBackgroundSqlCipherKey();
+      return false;
+    }
+    await provisionBackgroundSqlCipherKey();
     if (!(await TaskManager.isTaskRegisteredAsync(BACKGROUND_SYNC_TASK))) {
       await BackgroundTask.registerTaskAsync(BACKGROUND_SYNC_TASK, {
         minimumInterval: BACKGROUND_SYNC_MINIMUM_INTERVAL_MINUTES,
