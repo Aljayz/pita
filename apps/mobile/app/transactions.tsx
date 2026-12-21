@@ -23,6 +23,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -155,10 +156,7 @@ export default function TransactionsScreen() {
       return [];
     }
   });
-  const activeCategory = useMemo(
-    () => categories.find((category) => category.id === categoryFilter) ?? null,
-    [categories, categoryFilter],
-  );
+  const activeCategory = categories.find((category) => category.id === categoryFilter) ?? null;
   const initialPage = useMemo<TransactionPage>(() => {
     try {
       return listTransactionsPage({ limit: PAGE_SIZE, offset: 0 });
@@ -198,26 +196,15 @@ export default function TransactionsScreen() {
   }, [loadFirstPage]);
 
   useEffect(() => {
-    if (!categoryMenuOpen) return;
-    const host = globalThis as unknown as {
-      addEventListener?: (
-        type: string,
-        listener: (event: { key: string; preventDefault?: () => void }) => void,
-      ) => void;
-      removeEventListener?: (
-        type: string,
-        listener: (event: { key: string; preventDefault?: () => void }) => void,
-      ) => void;
-    };
-    if (!host.addEventListener || !host.removeEventListener) return;
-    const handleKeyDown = (event: { key: string; preventDefault?: () => void }) => {
+    if (!categoryMenuOpen || Platform.OS !== "web") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        event.preventDefault?.();
+        event.preventDefault();
         setCategoryMenuOpen(false);
       }
     };
-    host.addEventListener("keydown", handleKeyDown);
-    return () => host.removeEventListener?.("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, [categoryMenuOpen]);
 
   useFocusEffect(
@@ -539,9 +526,7 @@ export default function TransactionsScreen() {
         selectedId={categoryFilter}
         onClose={() => setCategoryMenuOpen(false)}
         onSelect={(categoryId) => {
-          setCategoryFilter((current) =>
-            categoryId !== null && current === categoryId ? null : categoryId,
-          );
+          setCategoryFilter(categoryId);
           setCategoryMenuOpen(false);
         }}
       />
@@ -564,7 +549,6 @@ function CategoryFilterModal({
   onSelect: (categoryId: string | null) => void;
 }) {
   const { palette } = useTheme();
-  const selectedCategory = categories.find((category) => category.id === selectedId);
   return (
     <Modal
       visible={open}
@@ -582,17 +566,13 @@ function CategoryFilterModal({
         />
         <View
           accessibilityViewIsModal
-          onStartShouldSetResponder={() => true}
           className="w-full max-w-sm self-center overflow-hidden rounded-2xl border border-line bg-surface"
           style={{ maxHeight: "80%" }}
         >
           <View className="flex-row items-center justify-between border-b border-line px-4 py-3.5">
-            <View className="min-w-0 flex-1 pr-3">
-              <Text className="text-base font-semibold text-ink">Filter by category</Text>
-              <Text className="mt-0.5 text-xs text-muted" numberOfLines={1}>
-                {selectedCategory ? selectedCategory.name : "Showing every category"}
-              </Text>
-            </View>
+            <Text className="flex-1 pr-3 text-base font-semibold text-ink">
+              Filter by category
+            </Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close category filter"
@@ -626,11 +606,8 @@ function CategoryFilterModal({
             ))}
           </ScrollView>
 
-          <View className="flex-row items-center justify-between gap-2 border-t border-line bg-surface-muted/40 px-4 py-3">
-            <Text className="flex-1 text-xs text-muted" numberOfLines={1}>
-              {categories.length} {categories.length === 1 ? "category" : "categories"}
-            </Text>
-            {selectedId !== null ? (
+          {selectedId !== null ? (
+            <View className="flex-row items-center justify-end border-t border-line bg-surface-muted/40 px-4 py-3">
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Clear category filter"
@@ -639,12 +616,8 @@ function CategoryFilterModal({
               >
                 <Text className="text-sm font-semibold text-accent">Clear</Text>
               </Pressable>
-            ) : (
-              <Text className="rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent">
-                All
-              </Text>
-            )}
-          </View>
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>
