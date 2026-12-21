@@ -39,6 +39,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-dev-client",
       "expo-system-ui",
       [
         "expo-splash-screen",
