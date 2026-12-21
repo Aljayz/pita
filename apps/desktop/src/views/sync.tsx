@@ -984,22 +984,19 @@ function CloudSyncCard({
 
   const handleShowCloudQr = () => {
     setError(null);
-    let payload: string;
-    try {
-      payload = buildCloudQr({
-        projectUrl,
-        publishableKey,
-        passphrase,
-      });
-    } catch (qrError) {
-      setError(plainError(qrError, "Enter the project URL, publishable key and passphrase to show a QR code."));
-      return;
-    }
-    void run("passphrase", async () => {
+    setCloudQr(null);
+    void run("qr", async () => {
+      const saved = await cloudSaveCredentials(projectUrl, publishableKey);
+      applyStatus(saved);
       const next = await cloudSetPassphrase(passphrase);
       applyStatus(next);
+      const payload = buildCloudQr({
+        projectUrl: next.projectUrl ?? saved.projectUrl ?? projectUrl,
+        publishableKey: publishableKey.trim(),
+        passphrase,
+      });
       setCloudQr(payload);
-      setMessage("Encryption passphrase saved and cloud pairing QR ready.");
+      setMessage("Supabase project settings and encryption passphrase saved; cloud pairing QR ready.");
     });
   };
 
@@ -1175,6 +1172,7 @@ function CloudSyncCard({
                   size="sm"
                   variant="secondary"
                   onClick={handleShowCloudQr}
+                  loading={busy === "qr"}
                   disabled={!projectUrl.trim() || !publishableKey.trim() || !passphrase}
                 >
                   <QrCode size={13} />
