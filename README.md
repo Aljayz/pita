@@ -44,9 +44,9 @@ docs/
 - **Node.js** 22.13.0 or newer (the repo uses `.nvmrc` with 22.24.0).
 - **pnpm** 12.30.1 or newer.
 - **Rust** 1.90 or newer and the Tauri v2 system dependencies for desktop development.
-- **Android Studio and the Android SDK**, or **Xcode** for native mobile builds.
+- **Android Studio and the Android SDK**, plus **JDK 17** for Android Gradle builds, or **Xcode** for native iOS builds.
 
-SQLCipher and camera features need a native development build. Do not use Expo Go.
+SQLCipher and camera features need a native development build. Do not use Expo Go. There are no cloud builds: each developer builds their own development build on their machine.
 
 ## Getting Started
 
@@ -58,28 +58,62 @@ pnpm install
 
 ### Mobile
 
-The Android development build is one debug APK. It connects to Metro over USB, the local network, or Tailscale. Pick the link you want when Metro starts:
+Each developer builds their own Android development build locally. A new developer needs no EAS account and no cloud build. The build script does the work.
+
+#### First-time setup
+
+1. Install Node.js 22.13.0 or newer, pnpm 12.30.1 or newer, Android Studio with the Android SDK (Platform-Tools and an Android 36 SDK Platform), and JDK 17.
+2. Run `pnpm install` from the repository root.
+3. Make sure the Android SDK is where the script expects it. The script uses `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then `~/Android/Sdk`. If your Java version is older than 17, set `JAVA_HOME` to your JDK 17 folder. The script also checks `~/.local/toolchain/jdk17` and `~/.local/opt/jdk-17*`.
+4. Connect your phone over USB and turn on USB debugging, or connect the phone to the same Wi-Fi network or Tailscale.
+
+#### Build your development build and start Metro
+
+From the repository root, run one command:
 
 ```bash
-pnpm dev:android                 # build the APK, install over USB if connected, then start Metro (USB when attached, else LAN)
-pnpm dev:android usb             # force the USB link
-pnpm dev:android lan             # force the local network (Wi-Fi)
-pnpm dev:android tailscale       # force Tailscale
+pnpm dev:android
 ```
 
-To start Metro only, after the app is installed:
+This command does three things:
+
+1. Builds your own debug APK at `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`. The `android/` folder is generated and not committed, so the script runs `expo prebuild` on the first build.
+2. Installs the APK on a phone connected over USB with `adb install -r`, if one is attached.
+3. Starts Metro with the dev-client mode.
+
+Pick the connection link with an argument:
 
 ```bash
-pnpm --filter @pita/mobile start:usb        # USB link (adb reverse tcp:8081 tcp:8081, connects to localhost)
-pnpm --filter @pita/mobile start:lan        # local network (Wi-Fi)
-pnpm --filter @pita/mobile start:tailscale  # Tailscale
+pnpm dev:android                 # USB when a phone is attached, else local network
+pnpm dev:android usb             # USB link
+pnpm dev:android lan             # local network (Wi-Fi)
+pnpm dev:android tailscale       # Tailscale
 ```
 
-For the plain local network link:
+The same debug APK works over all three links, so build it once. To build for an emulator, run `pnpm dev:android lan x86_64`.
+
+#### Install the APK on a phone without USB
+
+Start the APK download server:
 
 ```bash
-pnpm --filter @pita/mobile start:lan
+pnpm --filter @pita/mobile serve:apk
 ```
+
+It prints local network and Tailscale links and a QR code for the APK. Scan the QR code with the phone, or open the link in the phone browser, to download `app-debug.apk`. Then open the file on the phone to install it. The QR code needs the Python `qrcode` package; without it, the server still runs with no QR code. The server uses port `8090` and listens on all interfaces, so allow TCP port `8090` in the host firewall if the phone cannot connect.
+
+#### Connect the phone to Metro
+
+1. Install your development build on the phone, as shown above.
+2. Start Metro with `pnpm dev:android <mode>`, or start Metro only in a mode:
+
+   ```bash
+   pnpm --filter @pita/mobile start:usb        # USB link (adb reverse tcp:8081 tcp:8081, connects to localhost)
+   pnpm --filter @pita/mobile start:lan        # local network (Wi-Fi)
+   pnpm --filter @pita/mobile start:tailscale  # Tailscale
+   ```
+
+3. Open the **Pita** development build on the phone. Do not use Expo Go. Enter the URL shown by Expo or the script (`http://localhost:8081` over USB, `http://<ip>:8081` over LAN or Tailscale), or scan the QR code in the development build.
 
 For Tailscale, the script sets `REACT_NATIVE_PACKAGER_HOSTNAME` to the machine's Tailscale IPv4 address (for example `100.x.x.x`) and keeps Metro listening on all interfaces. To use a specific address or hostname, run:
 
@@ -89,25 +123,15 @@ pnpm --filter @pita/mobile start:wireless -- 192.168.1.50
 
 `start` is an alias for `start:lan`. In every mode, Expo starts Metro in development-build mode (`--dev-client`) and listens on port `8081`.
 
-To connect a physical phone:
-
-1. Build and install the development build once: `pnpm development:android` for Android (local Gradle debug build), or `pnpm --filter @pita/mobile ios` on macOS for iOS. `pnpm development:android` installs the APK when a phone is connected over USB (or pass `x86_64` to build for an emulator). Rebuild the app after `expo-dev-client` is added or changed.
-2. Choose one link: connect the phone over USB with USB debugging on (`adb reverse` forwards port 8081, so the phone uses `http://localhost:8081`), put the phone on the same Wi-Fi network, or connect both devices to Tailscale.
-3. Start Metro with `start:usb`, `start:lan`, or `start:tailscale`, or run `pnpm dev:android <mode>` to build, install, and start Metro in one step.
-4. Open the development build on the phone. Enter the URL shown by Expo or the script (`http://localhost:8081` over USB, `http://<ip>:8081` over LAN or Tailscale), or scan the QR code.
-
 If the phone cannot connect, allow TCP port `8081` through the host firewall (for example `ufw allow 8081/tcp`, or allow it on the `tailscale0` interface).
 
-Build and run the native Android app:
+Rebuild the development build with `pnpm development:android` after `expo-dev-client` or a native dependency changes. If `app.json` or a config plugin changes, run `pnpm --filter @pita/mobile exec expo prebuild --platform android --clean` first.
+
+Other native commands:
 
 ```bash
-pnpm --filter @pita/mobile android
-```
-
-Build and run the native iOS app:
-
-```bash
-pnpm --filter @pita/mobile ios
+pnpm --filter @pita/mobile android   # build and run the native Android app
+pnpm --filter @pita/mobile ios       # build and run the native iOS app (macOS only)
 ```
 
 Mobile navigation has five slots: **Overview**, **Ledger**, a center **Add transaction** button, **Accounts**, and **Plan**. Plan contains **Budgets** and **Bills**. Settings open from the header gear button.
