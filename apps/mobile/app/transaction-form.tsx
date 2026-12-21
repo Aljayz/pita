@@ -88,8 +88,12 @@ function ChoiceChip({
 export default function TransactionFormScreen() {
   const router = useRouter();
   const { palette } = useTheme();
-  const params = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; categoryId?: string }>();
   const editingId = typeof params.id === "string" && params.id.length > 0 ? params.id : undefined;
+  const requestedCategoryId =
+    !editingId && typeof params.categoryId === "string" && params.categoryId.length > 0
+      ? params.categoryId
+      : null;
 
   const initialDetail = useMemo(() => {
     if (!editingId) return null;
@@ -116,11 +120,20 @@ export default function TransactionFormScreen() {
   });
 
   const initialTx = initialDetail?.transaction ?? null;
+  const initialCategory = requestedCategoryId
+    ? (categories.find((category) => category.id === requestedCategoryId) ?? null)
+    : null;
   const [kind, setKind] = useState<TransactionDraftKind>(
-    initialTx?.kind === "income" ? "income" : "expense",
+    initialTx?.kind === "income"
+      ? "income"
+      : initialCategory?.direction === "income"
+        ? "income"
+        : "expense",
   );
   const [accountId, setAccountId] = useState<string>(initialTx?.accountId ?? accounts[0]?.id ?? "");
-  const [categoryId, setCategoryId] = useState<string | null>(initialTx?.categoryId ?? null);
+  const [categoryId, setCategoryId] = useState<string | null>(
+    initialTx?.categoryId ?? initialCategory?.id ?? null,
+  );
   const [title, setTitle] = useState(initialTx?.title ?? "");
   const [amountText, setAmountText] = useState(
     initialTx ? minorToMajorString(initialTx.amountMinor, initialTx.currencyCode) : "",
