@@ -1,22 +1,25 @@
 # Pita
 
-Pita is an offline-first personal budget tracker for mobile and desktop. Track banks, e-wallets, accounts, transactions, categories, budgets, recurring bills, and receipts. Data stays encrypted on each device and can sync directly with your desktop over Tailscale or your local network.
+Pita is an offline-first personal budget tracker for mobile and desktop. Track banks, e-wallets, accounts, transactions, transfers, categories, budgets, recurring bills, and receipts. Data stays encrypted on each device and can sync directly with your desktop over Tailscale or your local network.
 
 The project is a pnpm monorepo built with Expo (React Native) for mobile and Tauri v2 (Rust) for desktop.
 
 ## Features
 
 - **Local-first storage:** Encrypted SQLite with SQLCipher on every device.
-- **Accounts:** Manage banks, e-wallets, cash, and other institutions with custom logos and balances.
-- **Transactions:** Record income, expenses, and transfers with searchable category dropdowns and receipt photos.
-- **Budgets and bills:** Create budgets and recurring bills to track spending and upcoming payments.
-- **Sync:** Start in local-only mode or sync device-to-device with your desktop over Tailscale or your local network.
-- **Themes:** Light and dark appearance.
+- **Accounts:** Manage banks, e-wallets, cash, and other institutions with custom logos. Edit balances with a reconciliation transaction or an opening-balance override.
+- **Transactions and transfers:** Record income and expenses with searchable category dropdowns and receipt photos. Transfers use paired entries that keep both account balances correct.
+- **Budgets and bills:** Create budgets with period windows, rollover, category limits, and alert thresholds. Create recurring bills with upcoming occurrences, pause or delete them, and use the atomic Mark Paid action.
+- **Plan view:** Mobile and desktop show upcoming bills and budget progress. The Plan tab shows a dot when a bill is due soon or overdue.
+- **Sync:** Use local-only mode or sync directly with your desktop over Tailscale or your local network. Pair with a QR code or a manual URL and pairing code.
+- **Themes:** Light, dark, and system appearance.
+
+Pita has no cloud backend and sends no data to any third-party service.
 
 ## Tech Stack
 
-- **Mobile:** Expo SDK 58, React Native, Expo Router, NativeWind, Drizzle ORM, expo-sqlite (SQLCipher), MMKV, SecureStore.
-- **Desktop:** Tauri v2, React, Vite, Rust, rusqlite (SQLCipher), Axum embedded sync server.
+- **Mobile:** Expo SDK 58, React Native, Expo Router, NativeWind, Drizzle ORM, expo-sqlite (SQLCipher), MMKV, SecureStore, expo-camera, expo-notifications, expo-background-task.
+- **Desktop:** Tauri v2, React, Vite, Tailwind CSS, Rust, rusqlite (SQLCipher), Axum embedded sync server, tauri-plugin-stronghold.
 - **Shared packages:** TypeScript, Zod, Drizzle ORM, Vitest, shared design tokens.
 - **Tooling:** pnpm workspaces, TypeScript, Git.
 
@@ -29,8 +32,11 @@ apps/
 packages/
   shared-schema/          Shared SQLite schema, migrations, and currency helpers
   sync-core/              HLC delta sync, conflict handling, and media transfer helpers
-  validation/             Shared Zod validation schemas
-  ui-tokens/              Shared colors, spacing, and design tokens
+  validation/             Shared Zod validation schemas and pairing helpers
+  ui-tokens/              Shared colors, spacing, copy, and design tokens
+docs/
+  initial_plan.md         Original architecture research report
+  remaining_work_plan.md  Open work for the current codebase
 ```
 
 ## Prerequisites
@@ -70,6 +76,8 @@ Build and run the native iOS app:
 pnpm --filter @pita/mobile ios
 ```
 
+Mobile navigation has five slots: **Overview**, **Ledger**, a center **Add transaction** button, **Accounts**, and **Plan**. Plan contains **Budgets** and **Bills**. Settings open from the header gear button.
+
 ### Desktop
 
 Run the Tauri desktop app in development:
@@ -84,19 +92,26 @@ Build a desktop release:
 pnpm release:desktop
 ```
 
+Desktop navigation has **Overview**, **Ledger**, **Accounts**, and **Plan**, with **Settings** and sync status in the header.
+
 ## Sync Setup
 
 Pita works without any external server by default.
 
-- **Local-only:** All data stays on the device.
-- **Tailscale P2P:** The desktop app runs an embedded sync server on port `47821`. Set `PITA_TAILSCALE_BIND` to your Tailscale address, for example `100.x.x.x:47821`.
+- **Local only (default):** All data stays on the device. No network sync runs.
+- **Desktop sync:** The desktop app runs an embedded sync server on port `47821`. Open **Settings > Sync** on desktop and start the listener. The desktop shows a QR code, the pairing details, and the available network addresses.
+- **Pair a phone:** On mobile, open **Settings > Sync**, choose **Desktop sync**, and scan the desktop QR code or enter the desktop URL and the pairing code.
+
+The desktop app binds to `PITA_TAILSCALE_BIND`, or to all interfaces on port `47821` when it is unset. For Tailscale, set it to your Tailscale address, for example `100.x.x.x:47821`.
 
 ### Environment Variables
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
 | `PITA_TAILSCALE_BIND` | Desktop | Address and port for the embedded sync server. Default: `0.0.0.0:47821`. |
-| `PITA_SYNC_SECRET` | Desktop | Optional initial pairing secret. A secret is generated and stored if unset. |
+| `PITA_SYNC_SECRET` | Desktop | Optional pairing secret. Must be 16 to 256 printable characters with no spaces. A secret is generated and stored if unset. |
+| `PITA_DB_KEY_HEX` | Desktop | Optional 64-character hex key for the encrypted database. A key is generated in the Stronghold vault if unset. |
+| `PITA_VAULT_PASSWORD` | Desktop | Optional password for the Stronghold vault. A development default is used when unset. |
 | `TAURI_DEV_HOST` | Desktop | Optional host for Vite development. |
 
 Do not commit `.env` files or secrets.
