@@ -55,7 +55,7 @@ function normalizeBaseUrl(raw: string): string {
   return trimmed;
 }
 
-function defaultPeerKey(baseUrl: string): string {
+export function desktopPeerKey(baseUrl: string): string {
   const match = /^https?:\/\/([^/:?#]+)/i.exec(baseUrl);
   const host = (match?.[1] ?? "desktop").toLowerCase();
   const sanitized = host.replace(/[^a-z0-9-]/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
@@ -81,7 +81,7 @@ export function createDesktopP2PClient(options: DesktopP2PClientOptions): Deskto
   if (!options.pairingSecret) throw new RangeError("pairingSecret is required");
   const fetchImpl = options.fetchImpl ?? (fetch as typeof fetch);
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
-  const peerKey = options.peerKey ?? defaultPeerKey(baseUrl);
+  const peerKey = options.peerKey ?? desktopPeerKey(baseUrl);
 
   const signedHeaders = async (): Promise<Record<string, string>> => {
     const timestamp = String(Math.floor(now()));

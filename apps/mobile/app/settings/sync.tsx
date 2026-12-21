@@ -33,17 +33,10 @@ import {
   SCAN_QR_ERROR,
   type ThemePreference,
 } from "@pita/ui-tokens";
-import Animated, {
-  cancelAnimation,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from "react-native-reanimated";
 import type { SyncMode } from "@pita/sync-core";
 import { BottomNav } from "../../src/components/bottom-nav";
-import { countLocalChanges, listSyncCursors } from "../../src/domain/queries";
+import { SyncStatusLabel } from "../../src/components/sync-status-label";
+import { listSyncCursors } from "../../src/domain/queries";
 import type { SyncCursorView } from "../../src/domain/types";
 import { getOrCreateDeviceId } from "../../src/lib/device-id";
 import { formatShortHash, formatSyncTime } from "../../src/lib/format";
@@ -58,10 +51,12 @@ import { syncBackgroundTaskForMode } from "../../src/sync/background-task";
 import { createDesktopP2PClient } from "../../src/sync/p2p-client";
 import {
   getLiveSyncSnapshot,
+  refreshPendingCount,
   runLiveP2PSync,
   subscribeLiveSync,
   triggerLiveSync,
 } from "../../src/sync/live-sync";
+import { shouldShowPendingChanges } from "../../src/sync/sync-policy";
 import { useTheme } from "../../src/theme/theme";
 
 const SYNC_MODES: Array<{ value: SyncMode; label: string; description: string }> = [
@@ -136,7 +131,6 @@ export default function SyncSettingsScreen() {
   const { palette, preference, setPreference } = useTheme();
   const [deviceId, setDeviceId] = useState("");
   const [cursors, setCursors] = useState<SyncCursorView[]>([]);
-  const [localChanges, setLocalChanges] = useState(0);
   const [mode, setMode] = useState<SyncMode>("local_only");
 
   const [desktopUrl, setDesktopUrl] = useState("");
@@ -159,25 +153,10 @@ export default function SyncSettingsScreen() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const liveSync = useSyncExternalStore(subscribeLiveSync, getLiveSyncSnapshot);
 
-  const pulse = useSharedValue(1);
-  useEffect(() => {
-    if (syncing) {
-      pulse.value = withRepeat(
-        withSequence(withTiming(0.97, { duration: 500 }), withTiming(1, { duration: 500 })),
-        -1,
-        true,
-      );
-    } else {
-      cancelAnimation(pulse);
-      pulse.value = withTiming(1, { duration: 150 });
-    }
-  }, [pulse, syncing]);
-  const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
-
   const refreshLocalState = useCallback(() => {
     try {
       setCursors(listSyncCursors());
-      setLocalChanges(countLocalChanges());
+      refreshPendingCount();
     } catch (refreshError) {
       setError(plainError(refreshError, "Could not read your sync status. Try again."));
     }
@@ -217,19 +196,28 @@ export default function SyncSettingsScreen() {
 
   useEffect(() => {
     if (liveSync.mode === "local_only") return;
-    if (liveSync.status === "success" && liveSync.lastSyncedAt) {
+    if (liveSync.uiStatus === "connected") {
       setPeerState("online");
-      setPeerDetail(`Connected · last sync ${formatSyncTime(liveSync.lastSyncedAt)}`);
-    } else if (liveSync.status === "error" && liveSync.lastError) {
+      setPeerDetail(
+        liveSync.lastSyncedAt
+          ? `Connected · last sync ${formatSyncTime(liveSync.lastSyncedAt)}`
+          : "Connected to your desktop",
+      );
+    } else if (
+      liveSync.uiStatus === "disconnected" &&
+      (liveSync.lastSyncedAt || liveSync.lastError)
+    ) {
       setPeerState("offline");
       setPeerDetail(
-        plainError(
-          liveSync.lastError,
-          "Could not reach the desktop. Check that the desktop app is open and on the same network, then try again.",
-        ),
+        liveSync.lastError
+          ? plainError(
+              liveSync.lastError,
+              "Could not reach the desktop. Check that the desktop app is open and on the same network, then try again.",
+            )
+          : copy.sync.waitingForDesktop,
       );
     }
-  }, [liveSync.lastError, liveSync.lastSyncedAt, liveSync.mode, liveSync.status]);
+  }, [liveSync.lastError, liveSync.lastSyncedAt, liveSync.mode, liveSync.uiStatus]);
 
   const applyMode = (next: SyncMode) => {
     setMode(next);
@@ -465,26 +453,7 @@ export default function SyncSettingsScreen() {
         : peerState === "checking"
           ? palette.warning
           : palette.muted;
-  const liveSyncDotColor =
-    mode === "local_only"
-      ? palette.muted
-      : liveSync.status === "success"
-        ? palette.positive
-        : liveSync.status === "syncing"
-          ? palette.warning
-          : liveSync.status === "error"
-            ? palette.negative
-            : palette.muted;
-  const liveSyncLabel =
-    mode === "local_only"
-      ? "Local only"
-      : liveSync.status === "syncing"
-        ? copy.sync.syncingChanges
-        : liveSync.status === "success"
-          ? copy.sync.syncedAt(formatSyncTime(liveSync.lastSyncedAt))
-          : liveSync.status === "error"
-            ? copy.sync.needsAttention
-            : copy.sync.waitingForDesktop;
+  const liveSyncStatus = mode === "local_only" ? "local_only" : liveSync.uiStatus;
   const liveSyncConflicts = liveSync.lastResult?.conflictsResolved ?? 0;
 
   return (
@@ -532,16 +501,12 @@ export default function SyncSettingsScreen() {
           <Text className="mt-2 text-sm font-semibold text-ink">
             {copy.protection.protectedOnDevice}
           </Text>
-          <Text className="mt-1 text-xs text-muted">
-            {copy.changes.waitingToSync(localChanges)}
-          </Text>
-          <View className="mt-3 flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
-            <View className="flex-row items-center gap-1.5">
-              <View className="h-2 w-2 rounded-full" style={{ backgroundColor: liveSyncDotColor }} />
-              <Text className="text-xs font-medium text-ink">{liveSyncLabel}</Text>
-            </View>
-            {mode !== "local_only" && localChanges > 0 ? (
-              <Text className="text-xs text-muted">{copy.changes.waitingToSync(localChanges)}</Text>
+          <View className="mt-3 min-h-[20px] flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3">
+            <SyncStatusLabel status={liveSyncStatus} variant="card" />
+            {shouldShowPendingChanges(mode, liveSync.pendingCount) ? (
+              <Text className="text-xs text-muted">
+                {copy.changes.waitingToSync(liveSync.pendingCount)}
+              </Text>
             ) : null}
           </View>
           {liveSyncConflicts > 0 ? (
@@ -665,23 +630,21 @@ export default function SyncSettingsScreen() {
         </View>
 
         <View className="gap-3">
-          <Animated.View style={pulseStyle}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={syncing}
-              onPress={() => void handleSync()}
-              className="flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3.5 active:opacity-85 disabled:opacity-60"
-            >
-              {syncing ? (
-                <ActivityIndicator size="small" color={palette.onAccent} />
-              ) : (
-                <RefreshCw size={17} color={palette.onAccent} strokeWidth={2.2} />
-              )}
-              <Text className="text-sm font-semibold text-accent-foreground">
-                {syncing ? copy.sync.syncingChanges : copy.sync.syncNow}
-              </Text>
-            </Pressable>
-          </Animated.View>
+          <Pressable
+            accessibilityRole="button"
+            disabled={syncing}
+            onPress={() => void handleSync()}
+            className="flex-row items-center justify-center gap-2 rounded-xl bg-accent py-3.5 active:opacity-85 disabled:opacity-60"
+          >
+            {syncing ? (
+              <ActivityIndicator size="small" color={palette.onAccent} />
+            ) : (
+              <RefreshCw size={17} color={palette.onAccent} strokeWidth={2.2} />
+            )}
+            <Text className="text-sm font-semibold text-accent-foreground">
+              {syncing ? copy.sync.syncingNow : copy.sync.syncNow}
+            </Text>
+          </Pressable>
           {mode === "local_only" ? (
             <Text className="text-center text-xs text-muted">
               Choose Desktop sync to turn on sync.
@@ -734,7 +697,7 @@ export default function SyncSettingsScreen() {
                 </Text>
                 <Text className="mt-1 text-xs text-muted">{copy.advanced.sqlcipher}</Text>
                 <Text className="mt-1 text-xs text-muted">
-                  {copy.changes.pendingDeltas(localChanges)} · outbox table hlc_changes
+                  {copy.changes.pendingDeltas(liveSync.pendingCount)} · outbox table hlc_changes
                 </Text>
               </View>
               <View>

@@ -19,15 +19,17 @@ import {
 } from "@pita/shared-schema/finance";
 import { copy, logoFallbackFor, plainError } from "@pita/ui-tokens";
 import { BottomNav } from "../src/components/bottom-nav";
+import { SyncStatusLabel } from "../src/components/sync-status-label";
 import { getDashboardData } from "../src/domain/queries";
 import type { AccountSummary, DashboardData, TransactionListItem } from "../src/domain/types";
-import { formatDueLabel, formatShortDate, formatSyncTime } from "../src/lib/format";
+import { formatDueLabel, formatShortDate } from "../src/lib/format";
 import { useTheme } from "../src/theme/theme";
 import {
   getLiveSyncSnapshot,
+  refreshPendingCount,
   subscribeLiveSync,
-  type LiveSyncSnapshot,
 } from "../src/sync/live-sync";
+import { shouldShowPendingChanges } from "../src/sync/sync-policy";
 
 function approximateBase(amountMinor: number, currencyCode: string): string | null {
   if (currencyCode === BASELINE_CURRENCY) return null;
@@ -157,6 +159,7 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      refreshPendingCount();
       load();
     }, [load]),
   );
@@ -228,9 +231,15 @@ export default function HomeScreen() {
                 </Text>
               </View>
             </View>
-            <View className="mt-4 flex-row items-center justify-between gap-2">
-              <HeroSyncStatus sync={liveSync} />
-              <LockedPill count={data.localChangeCount} />
+            <View className="mt-4 min-h-[24px] flex-row items-center justify-between gap-2">
+              <SyncStatusLabel
+                status={liveSync.mode === "local_only" ? "local_only" : liveSync.uiStatus}
+                variant="hero"
+                localOnlyLabel={copy.protection.localOnly}
+              />
+              {shouldShowPendingChanges(liveSync.mode, liveSync.pendingCount) ? (
+                <LockedPill count={liveSync.pendingCount} />
+              ) : null}
             </View>
           </View>
         </Animated.View>
@@ -389,43 +398,6 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
       <BottomNav />
-    </View>
-  );
-}
-
-function HeroSyncStatus({ sync }: { sync: LiveSyncSnapshot }) {
-  const { palette } = useTheme();
-  let label: string = copy.protection.localOnly;
-  let dotColor = palette.onAccent;
-  if (sync.mode !== "local_only") {
-    if (sync.status === "syncing") {
-      label = copy.sync.syncingChanges;
-      dotColor = palette.warningSoft;
-    } else if (sync.status === "success") {
-      const conflicts = sync.lastResult?.conflictsResolved ?? 0;
-      label =
-        conflicts > 0
-          ? `Synced · ${copy.changes.mergedConflicts(conflicts)}`
-          : copy.sync.syncedAt(formatSyncTime(sync.lastSyncedAt));
-      dotColor = palette.positiveSoft;
-    } else if (sync.status === "error") {
-      label = copy.sync.needsAttention;
-      dotColor = palette.negativeSoft;
-    } else {
-      label = copy.sync.waitingForDesktop;
-      dotColor = palette.warningSoft;
-    }
-  }
-  return (
-    <View className="flex-1 flex-row items-center gap-1.5 pr-2">
-      <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dotColor }} />
-      <Text
-        className="flex-1 text-[11px] text-accent-foreground"
-        numberOfLines={1}
-        accessibilityLabel={`Sync status: ${label}`}
-      >
-        {label}
-      </Text>
     </View>
   );
 }
