@@ -1,5 +1,5 @@
 /**
- * Wire types shared by the Tailscale P2P transport and optional cloud relays.
+ * Wire types shared by the Tailscale P2P transport.
  * Field names are snake_case to match the SQLite schema and HTTP JSON payloads.
  */
 
@@ -15,7 +15,7 @@ export interface HlcChange {
   applied_locally?: number;
 }
 
-export type SyncMode = "local_only" | "tailscale_only" | "tailscale_plus_cloud";
+export type SyncMode = "local_only" | "tailscale_only";
 
 export interface PullSyncRequest {
   since_hlc: string | null;

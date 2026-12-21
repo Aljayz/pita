@@ -18,7 +18,7 @@ export const prefs = createMMKV({
 const SYNC_MODE_KEY = "sync.mode";
 const DEFAULT_SYNC_MODE: SyncMode = "local_only";
 
-const SYNC_MODES: readonly SyncMode[] = ["local_only", "tailscale_only", "tailscale_plus_cloud"];
+const SYNC_MODES: readonly SyncMode[] = ["local_only", "tailscale_only"];
 
 export function getSyncMode(): SyncMode {
   const stored = prefs.getString(SYNC_MODE_KEY);
@@ -29,16 +29,6 @@ export function getSyncMode(): SyncMode {
 
 export function setSyncMode(mode: SyncMode): void {
   prefs.set(SYNC_MODE_KEY, mode);
-}
-
-const WIFI_ONLY_UPLOADS_KEY = "sync.wifi_only_uploads";
-
-export function getWifiOnlyUploads(): boolean {
-  return prefs.getBoolean(WIFI_ONLY_UPLOADS_KEY) ?? true;
-}
-
-export function setWifiOnlyUploads(enabled: boolean): void {
-  prefs.set(WIFI_ONLY_UPLOADS_KEY, enabled);
 }
 
 const DESKTOP_SYNC_URL_KEY = "sync.desktop_url";
@@ -52,7 +42,6 @@ export function setDesktopSyncUrl(url: string): void {
 }
 
 const THEME_PREFERENCE_KEY = "ui.theme";
-
 export function getThemePreference(): ThemePreference {
   const stored = prefs.getString(THEME_PREFERENCE_KEY);
   return isThemePreference(stored) ? stored : DEFAULT_THEME_PREFERENCE;

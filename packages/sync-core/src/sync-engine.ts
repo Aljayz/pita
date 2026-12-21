@@ -246,7 +246,7 @@ export class SyncEngine {
     }
   }
 
-  /** One full pull-then-push cycle with a peer or cloud relay. */
+  /** One full pull-then-push cycle with a peer. */
   async syncWithPeer(peerKey: string, transport: SyncTransport): Promise<SyncCycleResult> {
     const pull = await this.pullFromPeer(peerKey, transport);
     const push = await this.pushToPeer(peerKey, transport);

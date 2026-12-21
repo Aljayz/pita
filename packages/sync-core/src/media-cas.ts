@@ -1,5 +1,3 @@
-import type { MediaUploadResult } from "./cloud-relay";
-
 /**
  * SHA-256 content-addressed media store (CAS) path resolver and transfer helper.
  * Pure string logic plus Web Crypto digest: no Node.js path module, safe for
@@ -109,6 +107,12 @@ export interface MediaCasLocalStore {
   has(path: string): Promise<boolean>;
   read(path: string): Promise<Uint8Array | null>;
   write(path: string, bytes: Uint8Array): Promise<void>;
+}
+
+export interface MediaUploadResult {
+  sha256: string;
+  /** True when the peer already had the blob (deduplicated upload skipped). */
+  alreadyPresent: boolean;
 }
 
 /** Minimal relay/peer media surface used for on-demand binary transfer. */

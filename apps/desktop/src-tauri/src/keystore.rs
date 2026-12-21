@@ -50,62 +50,6 @@ pub fn generate_pairing_secret() -> Result<String, String> {
     Ok(hex::encode(bytes))
 }
 
-/// Read a UTF-8 record from the Stronghold vault. Empty values are treated as unset.
-pub fn get_vault_record(
-    data_dir: &Path,
-    device_id: &str,
-    record: &[u8],
-) -> Result<Option<String>, String> {
-    let vault_path = data_dir.join(VAULT_FILE_NAME);
-    let vault_key = derive_stronghold_key(&vault_password(device_id));
-    let stronghold = Stronghold::new(&vault_path, vault_key)
-        .map_err(|error| format!("failed to open Stronghold vault: {error}"))?;
-    let client = match stronghold.load_client(VAULT_CLIENT_ID) {
-        Ok(client) => client,
-        Err(_) => return Ok(None),
-    };
-    let store = client.store();
-    let Some(bytes) = store
-        .get(record)
-        .map_err(|error| format!("failed to read Stronghold record: {error}"))?
-    else {
-        return Ok(None);
-    };
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    let value = String::from_utf8(bytes)
-        .map_err(|_| "stored Stronghold record is not valid UTF-8".to_string())?;
-    Ok(Some(value))
-}
-
-/// Write or clear (empty string) a record in the Stronghold vault.
-pub fn set_vault_record(
-    data_dir: &Path,
-    device_id: &str,
-    record: &[u8],
-    value: &str,
-) -> Result<(), String> {
-    let vault_path = data_dir.join(VAULT_FILE_NAME);
-    let vault_key = derive_stronghold_key(&vault_password(device_id));
-    let stronghold = Stronghold::new(&vault_path, vault_key)
-        .map_err(|error| format!("failed to open Stronghold vault: {error}"))?;
-    let client = match stronghold.load_client(VAULT_CLIENT_ID) {
-        Ok(client) => client,
-        Err(_) => stronghold
-            .create_client(VAULT_CLIENT_ID)
-            .map_err(|error| format!("failed to create Stronghold client: {error}"))?,
-    };
-    client
-        .store()
-        .insert(record.to_vec(), value.as_bytes().to_vec(), None)
-        .map_err(|error| format!("failed to store Stronghold record: {error}"))?;
-    stronghold
-        .save()
-        .map_err(|error| format!("failed to save Stronghold vault: {error}"))?;
-    Ok(())
-}
-
 /// Provision or fetch the 256-bit SQLCipher master key.
 ///
 /// The key is stored as a record in an encrypted Stronghold snapshot

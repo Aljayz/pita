@@ -143,16 +143,3 @@ export function plainError(error: unknown, fallback = "Something went wrong. Try
   return message;
 }
 
-/** Map Supabase credential/connection errors to plain, actionable messages. */
-export function plainCloudError(error: unknown): string {
-  const message = messageOf(error).trim();
-  const lower = message.toLowerCase();
-  if (lower.includes("row-level security") || lower.includes("bypass")) {
-    return "Secret keys cannot be used in the app. Use the publishable key from your Supabase project settings (starts with sb_publishable_).";
-  }
-  if (lower.includes("project url must start with https") || lower.includes("project base url")) {
-    return "Enter your Supabase project address starting with https://, for example https://your-project.supabase.co.";
-  }
-  if (lower.includes("publishable")) return message;
-  return "Could not save your cloud settings. Check the project address and publishable key, then try again.";
-}
