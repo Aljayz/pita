@@ -1,18 +1,40 @@
 import { AppState } from "react-native";
+import * as Network from "expo-network";
 import type { SyncMode } from "@pita/sync-core";
 import { isValidPairingSecret } from "@pita/validation";
+import { onLocalOutboxWrite } from "../db/mutations";
 import { getPitaDatabase } from "../db/startup";
 import { getOrCreateDeviceId } from "../lib/device-id";
 import { getDesktopSyncUrl, getSyncMode } from "../lib/prefs";
 import { getPairingSecret } from "../lib/secure-store";
+import { connectDesktopEvents, type DesktopEventsHandle } from "./desktop-events";
 import { syncReceiptMediaToTransfer } from "./media-sync";
 import { createDesktopP2PClient } from "./p2p-client";
 import { createMobileSyncEngine } from "./sync-engine";
+import {
+  HEARTBEAT_INTERVAL_MS,
+  LOCAL_CHANGE_DEBOUNCE_MS,
+  SYNC_MIN_VISIBLE_MS,
+  SYNC_STATUS_DELAY_MS,
+  hasSyncActivity,
+  isNetworkOnline,
+  remainingVisibleMs,
+  retryBackoffMs,
+  shouldShowSyncing,
+  shouldStampLastSynced,
+  type SyncTriggerReason,
+} from "./sync-policy";
 
 /**
  * Foreground live sync controller. Pulls and pushes HLC deltas over desktop
  * P2P, uploads receipt blobs from the local CAS before metadata rows are
  * pushed, and keeps small status state that mobile screens can subscribe to.
+ *
+ * Triggers:
+ * - local outbox commits (debounced batch push)
+ * - desktop WebSocket "changes_available" events (immediate pull)
+ * - foreground resume, network restore, pairing changes and manual Sync now
+ * - a slow fallback heartbeat only while active and the stream is unhealthy
  */
 
 export interface DesktopSyncSummary {
@@ -47,6 +69,8 @@ export interface LiveSyncSnapshot {
   lastSyncedAt: number | null;
   lastResult: LiveSyncResult | null;
   lastError: string | null;
+  /** True while the authenticated desktop change stream is connected. */
+  streamConnected: boolean;
 }
 
 let snapshot: LiveSyncSnapshot = {
@@ -56,12 +80,16 @@ let snapshot: LiveSyncSnapshot = {
   lastSyncedAt: null,
   lastResult: null,
   lastError: null,
+  streamConnected: false,
 };
 
 const listeners = new Set<() => void>();
 
 function updateSnapshot(patch: Partial<LiveSyncSnapshot>): void {
-  snapshot = { ...snapshot, ...patch };
+  const next = { ...snapshot, ...patch };
+  const keys = Object.keys(patch) as Array<keyof LiveSyncSnapshot>;
+  if (keys.every((key) => next[key] === snapshot[key])) return;
+  snapshot = next;
   for (const listener of listeners) listener();
 }
 
@@ -82,7 +110,29 @@ export interface RunLiveSyncOptions {
   pairingSecret?: string;
   /** Manual sync throws configuration errors; background sync skips silently. */
   manual?: boolean;
+  reason?: SyncTriggerReason;
+  /** The desktop announced new changes, so a visible transfer is expected. */
+  remoteChangesAvailable?: boolean;
 }
+
+export interface TriggerLiveSyncOptions {
+  reason?: SyncTriggerReason;
+  remoteChangesAvailable?: boolean;
+  /** Local-change triggers debounce unless immediate is requested. */
+  immediate?: boolean;
+}
+
+let activeRun: Promise<LiveSyncResult | null> | null = null;
+let consecutiveFailures = 0;
+let nextAttemptAt = 0;
+let foreground = AppState.currentState === "active";
+let online: boolean | null = null;
+let eventsConnected = false;
+let realtimeGeneration = 0;
+let realtimeHandle: DesktopEventsHandle | null = null;
+let realtimeKey: string | null = null;
+let localChangeTimer: ReturnType<typeof setTimeout> | null = null;
+let loopCleanup: (() => void) | null = null;
 
 function emptyDesktopSummary(baseUrl = ""): DesktopSyncSummary {
   return {
@@ -104,11 +154,119 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resetBackoff(): void {
+  consecutiveFailures = 0;
+  nextAttemptAt = 0;
+}
+
+function setStreamConnected(connected: boolean): void {
+  if (eventsConnected === connected) return;
+  eventsConnected = connected;
+  updateSnapshot({ streamConnected: connected });
+}
+
+function closeRealtimeConnection(): void {
+  realtimeGeneration += 1;
+  const handle = realtimeHandle;
+  realtimeHandle = null;
+  realtimeKey = null;
+  if (handle) handle.close();
+  setStreamConnected(false);
+}
+
+async function refreshRealtimeConnection(force = false): Promise<void> {
+  const generation = ++realtimeGeneration;
+  const mode = getSyncMode();
+  const url = getDesktopSyncUrl().trim().replace(/\/+$/, "");
+  if (!foreground || online === false || mode === "local_only" || !url) {
+    closeRealtimeConnection();
+    return;
+  }
+
+  let secret = "";
+  try {
+    secret = (await getPairingSecret()) ?? "";
+  } catch {
+    secret = "";
+  }
+  if (generation !== realtimeGeneration) return;
+  if (!isValidPairingSecret(secret)) {
+    closeRealtimeConnection();
+    return;
+  }
+
+  let deviceId = "";
+  try {
+    deviceId = await getOrCreateDeviceId();
+  } catch {
+    return;
+  }
+  if (generation !== realtimeGeneration) return;
+
+  const key = `${url}|${deviceId}|${secret}`;
+  if (!force && realtimeHandle && realtimeKey === key) return;
+
+  const previous = realtimeHandle;
+  realtimeHandle = null;
+  realtimeKey = null;
+  if (previous) previous.close();
+
+  realtimeKey = key;
+  realtimeHandle = connectDesktopEvents({
+    baseUrl: url,
+    deviceId,
+    pairingSecret: secret,
+    onChangesAvailable: () => {
+      resetBackoff();
+      triggerLiveSync({
+        reason: "remote_change",
+        remoteChangesAvailable: true,
+        immediate: true,
+      });
+    },
+    onConnected: () => {
+      resetBackoff();
+      setStreamConnected(true);
+      // Catch up on changes missed while the stream was disconnected.
+      triggerLiveSync({ reason: "heartbeat", immediate: true });
+    },
+    onDisconnected: () => {
+      setStreamConnected(false);
+    },
+  });
+}
+
+/**
+ * Count local outbox changes that are still newer than the peer's push
+ * cursor. Used to keep empty background checks silent.
+ */
+function countPendingOutbox(peerKey: string): number {
+  try {
+    const database = getPitaDatabase();
+    const cursor = database.getFirstSync<{ last_pushed_hlc: string | null }>(
+      "SELECT last_pushed_hlc FROM sync_cursors WHERE peer_key = ?",
+      [peerKey],
+    );
+    const row = database.getFirstSync<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM hlc_changes WHERE applied_locally = 1 AND hlc > ?",
+      [cursor?.last_pushed_hlc ?? ""],
+    );
+    return Number(row?.count ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 async function executeLiveSync(
   options: RunLiveSyncOptions,
 ): Promise<LiveSyncResult | null> {
   const mode = options.mode ?? getSyncMode();
   if (mode === "local_only") {
+    closeRealtimeConnection();
     if (snapshot.mode !== mode || snapshot.status !== "idle") {
       updateSnapshot({ mode, status: "idle", startedAt: null, lastError: null });
     }
@@ -130,19 +288,56 @@ async function executeLiveSync(
     return null;
   }
 
-  updateSnapshot({ status: "syncing", startedAt: Date.now(), lastError: null });
+  const manual = options.manual === true || options.reason === "manual";
+  const reason = options.reason ?? (manual ? "manual" : "heartbeat");
+  if (reason !== "background") void refreshRealtimeConnection();
+  if (!manual) {
+    if (reason !== "background" && AppState.currentState !== "active") return null;
+    if (reason !== "background" && online === false) return null;
+    if (Date.now() < nextAttemptAt) return null;
+  }
+
   const startedAt = Date.now();
+  const database = getPitaDatabase();
+  const deviceId = await getOrCreateDeviceId();
+  const engine = createMobileSyncEngine({ database, deviceId });
+  const client = createDesktopP2PClient({
+    baseUrl: desktopUrl,
+    localDeviceId: deviceId,
+    pairingSecret,
+  });
+
+  const pendingCount = countPendingOutbox(client.peerKey);
+  const allowVisible =
+    reason !== "background" &&
+    shouldShowSyncing({
+      manual,
+      pendingCount,
+      remoteChangesAvailable: options.remoteChangesAvailable,
+    });
+
+  let shownAt: number | null = null;
+  let showTimer: ReturnType<typeof setTimeout> | null = null;
+  if (allowVisible) {
+    showTimer = setTimeout(() => {
+      showTimer = null;
+      shownAt = Date.now();
+      updateSnapshot({ status: "syncing", startedAt, lastError: null });
+    }, SYNC_STATUS_DELAY_MS);
+  }
+
+  const finishVisibleDelay = async (): Promise<void> => {
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+    if (shownAt !== null) {
+      const wait = remainingVisibleMs(shownAt, Date.now(), SYNC_MIN_VISIBLE_MS);
+      if (wait > 0) await delay(wait);
+    }
+  };
 
   try {
-    const database = getPitaDatabase();
-    const deviceId = await getOrCreateDeviceId();
-    const engine = createMobileSyncEngine({ database, deviceId });
-
-    const client = createDesktopP2PClient({
-      baseUrl: desktopUrl,
-      localDeviceId: deviceId,
-      pairingSecret,
-    });
     const pull = await engine.pullFromPeer(client.peerKey, client);
     const media = await syncReceiptMediaToTransfer(client, `desktop:${client.baseUrl}`);
     const push = await engine.pushToPeer(client.peerKey, client);
@@ -167,15 +362,34 @@ async function executeLiveSync(
       conflictsResolved: desktop.conflictsResolved,
       desktopSkipped: false,
     };
+
+    const hasActivity = hasSyncActivity({
+      insertedRemoteChanges: pull.insertedChanges,
+      pushedChanges: push.pushedChanges,
+      uploadedMedia: media.uploaded,
+    });
+    const stamp = shouldStampLastSynced({
+      manual,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      hasActivity,
+    });
+    const completedAt = Date.now();
+    const resultChanged = hasActivity || manual || snapshot.lastResult === null;
+
+    await finishVisibleDelay();
+    resetBackoff();
     updateSnapshot({
       status: "success",
       startedAt: null,
-      lastSyncedAt: Date.now(),
-      lastResult: result,
+      lastSyncedAt: stamp ? completedAt : snapshot.lastSyncedAt,
+      lastResult: resultChanged ? result : snapshot.lastResult,
       lastError: "",
     });
     return result;
   } catch (error) {
+    consecutiveFailures += 1;
+    nextAttemptAt = Date.now() + retryBackoffMs(consecutiveFailures);
+    await finishVisibleDelay();
     updateSnapshot({
       status: "error",
       startedAt: null,
@@ -184,8 +398,6 @@ async function executeLiveSync(
     throw error;
   }
 }
-
-let activeRun: Promise<LiveSyncResult | null> | null = null;
 
 /**
  * Run one pull → media upload → push cycle. Concurrent background triggers
@@ -209,29 +421,124 @@ export function runLiveP2PSync(
   return run;
 }
 
-/** Fire-and-forget trigger used after local writes. */
-export function triggerLiveSync(): void {
-  void runLiveP2PSync().catch(() => {
+function scheduleLocalChangeSync(): void {
+  if (localChangeTimer) clearTimeout(localChangeTimer);
+  localChangeTimer = setTimeout(() => {
+    localChangeTimer = null;
+    void runLiveP2PSync({ reason: "local_change" }).catch(() => {
+      // Background errors are kept in the snapshot; manual sync surfaces them.
+    });
+  }, LOCAL_CHANGE_DEBOUNCE_MS);
+}
+
+/**
+ * Fire-and-forget trigger used after local writes and lifecycle events.
+ * Local changes are debounced to batch rapid edits; remote, pairing and
+ * lifecycle triggers run immediately.
+ */
+export function triggerLiveSync(options: TriggerLiveSyncOptions = {}): void {
+  const reason = options.reason ?? "local_change";
+  if (reason === "local_change" && options.immediate !== true) {
+    scheduleLocalChangeSync();
+    return;
+  }
+  if (reason === "pairing") {
+    void refreshRealtimeConnection(true);
+  }
+  void runLiveP2PSync({
+    reason,
+    remoteChangesAvailable: options.remoteChangesAvailable,
+  }).catch(() => {
     // Background errors are kept in the snapshot; manual sync surfaces them.
   });
 }
 
-/** Start the foreground auto-sync loop. Returns a cleanup function. */
-export function startLiveSyncLoop(intervalMs: number = 1500): () => void {
+/**
+ * Start the foreground event-driven sync controller. Listens for desktop
+ * change notifications, app resume, network restore and local outbox commits.
+ * Falls back to a slow heartbeat only while active and the stream is down.
+ */
+export function startLiveSyncLoop(
+  heartbeatMs: number = HEARTBEAT_INTERVAL_MS,
+): () => void {
+  if (loopCleanup) return loopCleanup;
+
   let stopped = false;
-  const tick = () => {
+  foreground = AppState.currentState === "active";
+  online = null;
+  const initialMode = getSyncMode();
+  if (snapshot.mode !== initialMode) updateSnapshot({ mode: initialMode });
+
+  const handleNetwork = (state: Network.NetworkState): void => {
     if (stopped) return;
-    if (AppState.currentState !== "active") return;
-    triggerLiveSync();
+    const nowOnline = isNetworkOnline(state);
+    const wasOffline = online === false;
+    online = nowOnline;
+    if (!nowOnline) {
+      closeRealtimeConnection();
+      return;
+    }
+    if (wasOffline) {
+      resetBackoff();
+      if (foreground) {
+        void refreshRealtimeConnection();
+        triggerLiveSync({ reason: "network", immediate: true });
+      }
+    }
   };
-  const subscription = AppState.addEventListener("change", (nextState) => {
-    if (nextState === "active") tick();
+
+  const appStateSubscription = AppState.addEventListener("change", (nextState) => {
+    if (stopped) return;
+    const isActive = nextState === "active";
+    if (isActive === foreground) return;
+    foreground = isActive;
+    if (isActive) {
+      resetBackoff();
+      void refreshRealtimeConnection();
+      triggerLiveSync({ reason: "foreground", immediate: true });
+    } else {
+      closeRealtimeConnection();
+    }
   });
-  const timer = setInterval(tick, intervalMs);
-  tick();
-  return () => {
+
+  let networkSubscription: { remove(): void } | null = null;
+  try {
+    networkSubscription = Network.addNetworkStateListener(handleNetwork);
+  } catch {
+    networkSubscription = null;
+  }
+  void Network.getNetworkStateAsync().then(handleNetwork).catch(() => {});
+
+  const timer = setInterval(() => {
+    if (stopped || !foreground) return;
+    if (online === false) return;
+    if (eventsConnected) return;
+    triggerLiveSync({ reason: "heartbeat", immediate: true });
+  }, heartbeatMs);
+
+  if (foreground) {
+    void refreshRealtimeConnection();
+    triggerLiveSync({ reason: "foreground", immediate: true });
+  }
+
+  const cleanup = () => {
     stopped = true;
     clearInterval(timer);
-    subscription.remove();
+    appStateSubscription.remove();
+    networkSubscription?.remove();
+    if (localChangeTimer) {
+      clearTimeout(localChangeTimer);
+      localChangeTimer = null;
+    }
+    closeRealtimeConnection();
+    if (loopCleanup === cleanup) loopCleanup = null;
   };
+  loopCleanup = cleanup;
+  return cleanup;
 }
+
+// Any local outbox commit (transaction, account, budget, bill, transfer or
+// receipt metadata) schedules a debounced push.
+onLocalOutboxWrite(() => {
+  triggerLiveSync({ reason: "local_change" });
+});

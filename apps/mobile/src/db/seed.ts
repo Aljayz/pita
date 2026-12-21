@@ -18,7 +18,7 @@ export async function ensureDefaultCategories(database: SQLiteDatabase): Promise
 
   const deviceId = await getOrCreateDeviceId();
   const clock = getMobileHlcClock(database, deviceId);
-  const session = createExpoLocalMutationSession(database);
+  const session = createExpoLocalMutationSession(database, { notifyOutbox: false });
 
   await session.transaction(async () => {
     for (const [index, category] of DEFAULT_CATEGORIES.entries()) {

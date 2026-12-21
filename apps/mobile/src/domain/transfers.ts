@@ -8,7 +8,6 @@ import {
   type SqlScalar,
 } from "@pita/sync-core";
 import { getPitaDatabase } from "../db/startup";
-import { triggerLiveSync } from "../sync/live-sync";
 import type { TransferGroupView, TransferInput } from "./types";
 import { getLocalWriteContext } from "./writes";
 
@@ -262,7 +261,6 @@ export async function createTransfer(input: TransferInput): Promise<{ groupId: s
     });
     return { groupId };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -390,7 +388,6 @@ export async function updateTransfer(
     }
     return { groupId };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -404,6 +401,5 @@ export async function deleteTransfer(groupId: string): Promise<{ groupId: string
     }
     return { groupId };
   });
-  triggerLiveSync();
   return result;
 }

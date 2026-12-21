@@ -12,7 +12,6 @@ import {
   type SqlScalar,
 } from "@pita/sync-core";
 import { getPitaDatabase } from "../db/startup";
-import { triggerLiveSync } from "../sync/live-sync";
 import { budgetPeriodWindow } from "./budget-periods";
 import type {
   BudgetAllocationView,
@@ -303,7 +302,6 @@ export async function createBudget(input: BudgetInput): Promise<{ id: string }> 
     }
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -393,7 +391,6 @@ export async function updateBudget(
     }
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -418,7 +415,6 @@ export async function deleteBudget(id: string): Promise<{ id: string }> {
     await deleteLocalRow(ctx.session, ctx.clock, "budgets", id, deletedAt);
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 

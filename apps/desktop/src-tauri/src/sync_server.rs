@@ -5,7 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::{
     body::{Body, Bytes},
-    extract::{Path as AxumPath, Query, State},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path as AxumPath, Query, State,
+    },
     http::{header, HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -17,7 +20,7 @@ use rusqlite::Connection;
 use tauri::Emitter;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
 use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::db;
@@ -76,6 +79,25 @@ pub struct AppState {
     pub listener: Mutex<ListenerControl>,
     pub peers: Mutex<BTreeMap<String, PeerActivity>>,
     pub app_handle: std::sync::OnceLock<tauri::AppHandle>,
+    /// Real-time fan-out for authenticated phones waiting on desktop changes.
+    pub changes_tx: broadcast::Sender<String>,
+    /// Closes open event streams when the listener stops.
+    pub shutdown_tx: broadcast::Sender<()>,
+}
+
+impl AppState {
+    /// Tell connected phones that desktop may have newer changes to pull.
+    pub fn notify_changes_available(&self) {
+        let payload = serde_json::json!({
+            "type": "changes_available",
+            "at": SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0),
+        })
+        .to_string();
+        let _ = self.changes_tx.send(payload);
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -154,6 +176,8 @@ fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/sync/push", post(push))
         .route("/api/v1/sync/pull", get(pull_get))
         .route("/api/v1/sync/push", post(push))
+        .route("/v1/sync/events", get(sync_events))
+        .route("/api/v1/sync/events", get(sync_events))
         .route(
             "/v1/media/{sha256}",
             head(head_media).get(get_media).put(put_media),
@@ -268,6 +292,7 @@ pub fn stop_listener(state: &Arc<AppState>) -> Result<ListenerStatus, String> {
     if let Some(sender) = control.shutdown.take() {
         let _ = sender.send(());
     }
+    let _ = state.shutdown_tx.send(());
     control.running = false;
     control.bound_addr = None;
     control.status = "stopped".to_string();
@@ -427,6 +452,67 @@ async fn require_hmac(
     }
 
     Ok(next.run(request).await)
+}
+
+async fn sync_events(
+    ws: WebSocketUpgrade,
+    State(state): State<Arc<AppState>>,
+) -> Response {
+    ws.on_upgrade(move |socket| handle_sync_events(socket, state))
+}
+
+async fn handle_sync_events(mut socket: WebSocket, state: Arc<AppState>) {
+    let mut changes_rx = state.changes_tx.subscribe();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
+    let mut keepalive = tokio::time::interval(std::time::Duration::from_secs(25));
+    keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    keepalive.tick().await;
+
+    let ready = serde_json::json!({
+        "type": "ready",
+        "deviceId": state.device_id,
+    })
+    .to_string();
+    if socket.send(Message::Text(ready.into())).await.is_err() {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown_rx.recv() => {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            }
+            event = changes_rx.recv() => match event {
+                Ok(payload) => {
+                    if socket.send(Message::Text(payload.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    let fallback = serde_json::json!({"type": "changes_available"}).to_string();
+                    if socket.send(Message::Text(fallback.into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_))) | None => break,
+                Some(Ok(Message::Ping(payload))) => {
+                    let _ = socket.send(Message::Pong(payload)).await;
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) => break,
+            },
+            _ = keepalive.tick() => {
+                if socket.send(Message::Ping(Default::default())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 fn pull_response(
@@ -662,6 +748,8 @@ async fn get_media(
                 }),
                 peers: Mutex::new(BTreeMap::new()),
                 app_handle: std::sync::OnceLock::new(),
+                changes_tx: broadcast::channel(64).0,
+                shutdown_tx: broadcast::channel(8).0,
             })
         }
 
@@ -679,6 +767,16 @@ async fn get_media(
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             listener_status(state).expect("listener status")
+        }
+
+        #[test]
+        fn notify_changes_available_broadcasts_event() {
+            let state = test_state();
+            let mut receiver = state.changes_tx.subscribe();
+            state.notify_changes_available();
+            let payload = receiver.try_recv().expect("broadcast event");
+            let value: serde_json::Value = serde_json::from_str(&payload).expect("event json");
+            assert_eq!(value["type"], "changes_available");
         }
 
         #[test]

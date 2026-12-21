@@ -21,7 +21,7 @@ if (Platform.OS !== "web") {
         // encrypted database must be opened explicitly with the device-only
         // background key copy before syncing.
         await initializePitaDatabase({ background: true });
-        await runLiveP2PSync();
+        await runLiveP2PSync({ reason: "background" });
       }
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
