@@ -628,13 +628,11 @@ pub fn cloud_set_passphrase(
     cloud_status_for(app_state)
 }
 
-#[tauri::command]
-pub async fn cloud_sign_in(
-    state: State<'_, Arc<AppState>>,
+async fn sign_in_internal(
+    app_state: &AppState,
     email: String,
     password: String,
 ) -> Result<CloudAuthResult, String> {
-    let app_state = state.inner();
     let credentials = load_credentials(app_state)?
         .ok_or_else(|| "Save your Supabase project address and publishable key first.".to_string())?;
     let email = email.trim().to_ascii_lowercase();
@@ -670,6 +668,15 @@ pub async fn cloud_sign_in(
             .map(|value| format!("Signed in as {value}."))
             .unwrap_or_else(|| "Signed in to Supabase.".to_string()),
     })
+}
+
+#[tauri::command]
+pub async fn cloud_sign_in(
+    state: State<'_, Arc<AppState>>,
+    email: String,
+    password: String,
+) -> Result<CloudAuthResult, String> {
+    sign_in_internal(state.inner(), email, password).await
 }
 
 #[tauri::command]
@@ -1275,6 +1282,425 @@ pub async fn cloud_sync_now(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::{Mutex as StdMutex, RwLock};
+
+    use axum::body::Body;
+    use axum::extract::{Path as AxumPath, Query, State as AxumState};
+    use axum::http::{HeaderMap, Method, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::{any, post};
+    use axum::{Json, Router};
+    use rusqlite::{params, Connection};
+
+    use crate::sync_server::{AppState, ListenerControl};
+
+    const MOCK_PUBLISHABLE_KEY: &str = "sb_publishable_mock_key_1234567890";
+    const MOCK_EMAIL: &str = "pita@example.com";
+    const MOCK_PASSWORD: &str = "test-password-123";
+    const MOCK_PASSPHRASE: &str = "correct horse battery staple";
+    const MOCK_TOKEN: &str = "mock-access-token";
+    const MOCK_USER_ID: &str = "user-1";
+
+    struct MockSupabase {
+        rows: Vec<Value>,
+        objects: HashMap<String, Vec<u8>>,
+    }
+
+    fn unauthorized() -> Response {
+        (StatusCode::UNAUTHORIZED, Json(json!({ "message": "JWT required" }))).into_response()
+    }
+
+    fn mock_authorized(_state: &MockSupabase, headers: &HeaderMap) -> bool {
+        let apikey = headers.get("apikey").and_then(|value| value.to_str().ok());
+        let auth = headers.get("authorization").and_then(|value| value.to_str().ok());
+        let expected = format!("Bearer {MOCK_TOKEN}");
+        apikey == Some(MOCK_PUBLISHABLE_KEY) && auth == Some(expected.as_str())
+    }
+
+    async fn mock_token(
+        AxumState(state): AxumState<Arc<StdMutex<MockSupabase>>>,
+        Query(query): Query<HashMap<String, String>>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Response {
+        let state = state.lock().unwrap();
+        if headers.get("apikey").and_then(|value| value.to_str().ok()) != Some(MOCK_PUBLISHABLE_KEY) {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "message": "invalid api key" })))
+                .into_response();
+        }
+        match query.get("grant_type").map(String::as_str) {
+            Some("password") => {
+                let email = body.get("email").and_then(Value::as_str).unwrap_or("");
+                let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+                if email != MOCK_EMAIL || password != MOCK_PASSWORD {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "error_description": "Invalid login credentials" })),
+                    )
+                        .into_response();
+                }
+                let _ = &state;
+                Json(json!({
+                    "access_token": MOCK_TOKEN,
+                    "refresh_token": "mock-refresh-token",
+                    "token_type": "bearer",
+                    "expires_in": 3600,
+                    "user": { "id": MOCK_USER_ID, "email": MOCK_EMAIL }
+                }))
+                .into_response()
+            }
+            Some("refresh_token") => Json(json!({
+                "access_token": MOCK_TOKEN,
+                "refresh_token": "mock-refresh-token",
+                "token_type": "bearer",
+                "expires_in": 3600,
+                "user": { "id": MOCK_USER_ID, "email": MOCK_EMAIL }
+            }))
+            .into_response(),
+            _ => (StatusCode::BAD_REQUEST, Json(json!({ "message": "unsupported grant" })))
+                .into_response(),
+        }
+    }
+
+    async fn mock_pull(
+        AxumState(state): AxumState<Arc<StdMutex<MockSupabase>>>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Response {
+        let state = state.lock().unwrap();
+        if !mock_authorized(&state, &headers) {
+            return unauthorized();
+        }
+        let since = body.get("p_since_hlc").and_then(Value::as_str);
+        let mut rows: Vec<Value> = state
+            .rows
+            .iter()
+            .filter(|row| {
+                since
+                    .map(|cursor| {
+                        row.get("hlc")
+                            .and_then(Value::as_str)
+                            .map(|hlc| hlc > cursor)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(true)
+            })
+            .cloned()
+            .collect();
+        rows.sort_by_key(|row| {
+            (
+                row.get("hlc").and_then(Value::as_str).unwrap_or("").to_string(),
+                row.get("table_name").and_then(Value::as_str).unwrap_or("").to_string(),
+                row.get("row_id").and_then(Value::as_str).unwrap_or("").to_string(),
+                row.get("column_name").and_then(Value::as_str).unwrap_or("").to_string(),
+            )
+        });
+        Json(Value::Array(rows)).into_response()
+    }
+
+    async fn mock_push(
+        AxumState(state): AxumState<Arc<StdMutex<MockSupabase>>>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Response {
+        let mut state = state.lock().unwrap();
+        if !mock_authorized(&state, &headers) {
+            return unauthorized();
+        }
+        let items: Vec<Value> = match body {
+            Value::Array(items) => items,
+            Value::Object(_) => vec![body],
+            _ => {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "message": "Expected an array" })))
+                    .into_response()
+            }
+        };
+        let mut inserted = Vec::new();
+        for mut item in items {
+            item["user_id"] = json!(MOCK_USER_ID);
+            item["created_at"] = json!("2026-12-21T00:00:00Z");
+            let duplicate = state.rows.iter().any(|existing| {
+                ["hlc", "table_name", "row_id", "column_name"]
+                    .iter()
+                    .all(|key| existing.get(*key) == item.get(*key))
+            });
+            if !duplicate {
+                state.rows.push(item.clone());
+                inserted.push(item);
+            }
+        }
+        Json(Value::Array(inserted)).into_response()
+    }
+
+    async fn mock_storage(
+        AxumState(state): AxumState<Arc<StdMutex<MockSupabase>>>,
+        method: Method,
+        headers: HeaderMap,
+        AxumPath(path): AxumPath<String>,
+        body: axum::body::Bytes,
+    ) -> Response {
+        let mut state = state.lock().unwrap();
+        if !mock_authorized(&state, &headers) {
+            return unauthorized();
+        }
+        let path = path.trim_start_matches('/').to_string();
+        if !path.starts_with(&format!("pita-media/{MOCK_USER_ID}/")) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        if method == Method::HEAD {
+            return if state.objects.contains_key(&path) {
+                StatusCode::OK.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            };
+        }
+        if method == Method::GET {
+            return match state.objects.get(&path) {
+                Some(bytes) => Response::builder()
+                    .status(StatusCode::OK)
+                    .body(Body::from(bytes.clone()))
+                    .unwrap(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            };
+        }
+        if method == Method::POST {
+            let content_type = headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            if !content_type.starts_with("image/") {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "message": "MIME type not allowed" })))
+                    .into_response();
+            }
+            state.objects.insert(path, body.to_vec());
+            return Json(json!({ "Key": "uploaded" })).into_response();
+        }
+        StatusCode::METHOD_NOT_ALLOWED.into_response()
+    }
+
+    fn test_app_state(root: &std::path::Path) -> Arc<AppState> {
+        let data_dir = root.join("data");
+        let media_dir = root.join("media").join("sha256");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(db::MIGRATION_V1_SQL).unwrap();
+        conn.execute_batch(db::MIGRATION_V2_SQL).unwrap();
+        conn.execute_batch(db::MIGRATION_V3_SQL).unwrap();
+        conn.pragma_update(None, "user_version", db::SCHEMA_VERSION).unwrap();
+        Arc::new(AppState {
+            device_id: "desktop-test".to_string(),
+            app_version: "test".to_string(),
+            schema_version: db::SCHEMA_VERSION,
+            db: StdMutex::new(Some(conn)),
+            sync_secret: RwLock::new(None),
+            media_dir,
+            data_dir,
+            listener: StdMutex::new(ListenerControl {
+                bind: "127.0.0.1:0".to_string(),
+                bound_addr: None,
+                running: false,
+                status: "stopped".to_string(),
+                error: None,
+                shutdown: None,
+                generation: 0,
+            }),
+            peers: StdMutex::new(BTreeMap::new()),
+            app_handle: std::sync::OnceLock::new(),
+        })
+    }
+
+    #[tokio::test]
+    async fn desktop_relay_uses_mocked_supabase_auth_encrypted_sync_and_media() {
+        let mock = Arc::new(StdMutex::new(MockSupabase {
+            rows: Vec::new(),
+            objects: HashMap::new(),
+        }));
+        let router = Router::new()
+            .route("/auth/v1/token", post(mock_token))
+            .route("/rest/v1/rpc/pull_sync_changes", post(mock_pull))
+            .route("/rest/v1/sync_changes", post(mock_push))
+            .route("/storage/v1/object/{*path}", any(mock_storage))
+            .with_state(mock.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let project_url = format!("http://{addr}");
+
+        let root = std::env::temp_dir().join(format!(
+            "pita-cloud-mock-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let state = test_app_state(&root);
+        save_credentials(
+            &state,
+            &CloudCredentials {
+                project_url: project_url.clone(),
+                publishable_key: MOCK_PUBLISHABLE_KEY.to_string(),
+            },
+        )
+        .unwrap();
+
+        // Desktop auth uses the mocked token endpoint and saves the session in Stronghold.
+        let bad_sign_in = sign_in_internal(
+            &state,
+            MOCK_EMAIL.to_string(),
+            "wrong-password".to_string(),
+        )
+        .await;
+        assert!(bad_sign_in.is_err());
+        let signed_in = sign_in_internal(
+            &state,
+            MOCK_EMAIL.to_string(),
+            MOCK_PASSWORD.to_string(),
+        )
+        .await
+        .expect("mock sign-in");
+        assert!(signed_in.signed_in);
+        assert_eq!(signed_in.email.as_deref(), Some(MOCK_EMAIL));
+
+        let key_hex = derive_sync_key_hex(MOCK_PASSPHRASE, &project_url).unwrap();
+        save_e2ee_key(&state, &key_hex).unwrap();
+
+        // Seed local data for a media upload and a pull update.
+        let local_media = vec![137, 80, 78, 71, 10, 20, 30, 40];
+        let local_sha = hex::encode(Sha256::digest(&local_media));
+        let remote_media = vec![137, 80, 78, 71, 50, 60, 70, 80];
+        let remote_sha = hex::encode(Sha256::digest(&remote_media));
+        let local_path = state.media_dir.join(&local_sha[0..2]).join(&local_sha);
+        std::fs::create_dir_all(local_path.parent().unwrap()).unwrap();
+        std::fs::write(&local_path, &local_media).unwrap();
+
+        {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().unwrap();
+            conn.execute(
+                "INSERT INTO institutions (id, name, kind, logo_mode, updated_hlc)
+                 VALUES ('inst-1', 'Local Bank', 'bank', 'none', 'hlc-local')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO accounts (id, institution_id, name, account_type, currency_code, opening_balance_date, updated_hlc)
+                 VALUES ('acct-1', 'inst-1', 'Cash', 'cash', 'IDR', 1, 'hlc-local')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO transactions (id, account_id, kind, amount_minor, currency_code, occurred_at, title, updated_hlc)
+                 VALUES ('tx-1', 'acct-1', 'expense', 1000, 'IDR', 1, 'Test', 'hlc-local')",
+                [],
+            )
+            .unwrap();
+            for (sha, bytes) in [(&local_sha, &local_media), (&remote_sha, &remote_media)] {
+                conn.execute(
+                    "INSERT INTO media_assets (sha256, mime_type, byte_size, ext, kind, created_at, updated_hlc)
+                     VALUES (?1, 'image/png', ?2, 'png', 'receipt', 1, 'hlc-local')",
+                    params![sha, bytes.len() as i64],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO transaction_receipts (id, transaction_id, media_sha256, page_index, updated_hlc)
+                 VALUES ('receipt-local', 'tx-1', ?1, 0, 'hlc-local')",
+                params![local_sha],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO transaction_receipts (id, transaction_id, media_sha256, page_index, updated_hlc)
+                 VALUES ('receipt-remote', 'tx-1', ?1, 0, 'hlc-local')",
+                params![remote_sha],
+            )
+            .unwrap();
+
+            let desktop_value = serde_json::to_string("Desktop Updated").unwrap();
+            conn.execute(
+                "INSERT INTO hlc_changes (hlc, table_name, row_id, column_name, value_json, origin_device_id, applied_locally)
+                 VALUES ('001766149000000-0001-0193c9f2a1b5', 'institutions', 'inst-1', 'short_name', ?1, 'desktop-test', 1)",
+                params![desktop_value],
+            )
+            .unwrap();
+        }
+
+        // Mock remote data: one encrypted mobile change and one encrypted receipt.
+        let phone_hlc = "001766148000000-0001-0193c9f2a1b4";
+        let mobile_value = serde_json::to_string("Mobile Updated").unwrap();
+        {
+            let mut mock = mock.lock().unwrap();
+            mock.rows.push(json!({
+                "user_id": MOCK_USER_ID,
+                "hlc": phone_hlc,
+                "table_name": "institutions",
+                "row_id": "inst-1",
+                "column_name": "name",
+                "value_json": encrypt_change_value(&key_hex, Some(&mobile_value), phone_hlc, "institutions", "inst-1", "name").unwrap(),
+                "origin_device_id": "phone-test",
+                "created_at": "2026-12-21T00:00:00Z"
+            }));
+            mock.objects.insert(
+                format!("pita-media/{MOCK_USER_ID}/{remote_sha}"),
+                encrypt_media(&key_hex, &remote_media, &remote_sha).unwrap(),
+            );
+        }
+
+        let summary = run_cloud_sync(&state).await.expect("desktop cloud sync");
+        assert_eq!(summary.pull_received, 1);
+        assert_eq!(summary.pushed_changes, 1);
+        assert_eq!(summary.media_uploaded, 1);
+        assert_eq!(summary.media_downloaded, 1);
+        assert!(summary.media_errors.is_empty());
+
+        {
+            let guard = state.db.lock().unwrap();
+            let conn = guard.as_ref().unwrap();
+            let name: String = conn
+                .query_row("SELECT name FROM institutions WHERE id = 'inst-1'", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(name, "Mobile Updated");
+        }
+
+        let remote_written = std::fs::read(state.media_dir.join(&remote_sha[0..2]).join(&remote_sha))
+            .expect("remote media saved locally");
+        assert_eq!(remote_written, remote_media);
+
+        {
+            let mock = mock.lock().unwrap();
+            assert_eq!(mock.rows.len(), 2);
+            let encrypted_local = mock
+                .rows
+                .iter()
+                .find(|row| row["origin_device_id"] == "desktop-test")
+                .and_then(|row| row["value_json"].as_str())
+                .expect("desktop row uploaded");
+            assert!(encrypted_local.starts_with(E2EE_ENVELOPE_PREFIX));
+            let decrypted_local = decrypt_string(
+                &key_hex,
+                encrypted_local,
+                &change_aad(
+                    "001766149000000-0001-0193c9f2a1b5",
+                    "institutions",
+                    "inst-1",
+                    "short_name",
+                ),
+            )
+            .unwrap();
+            assert_eq!(decrypted_local, serde_json::to_string("Desktop Updated").unwrap());
+
+            let uploaded = mock
+                .objects
+                .get(&format!("pita-media/{MOCK_USER_ID}/{local_sha}"))
+                .expect("local media uploaded");
+            assert_eq!(&uploaded[..E2EE_MEDIA_MAGIC.len()], E2EE_MEDIA_MAGIC);
+            assert_eq!(decrypt_media(&key_hex, uploaded, &local_sha).unwrap(), local_media);
+        }
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn e2ee_matches_typescript_fixed_vector() {

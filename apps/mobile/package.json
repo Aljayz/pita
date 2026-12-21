@@ -9,6 +9,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "release:android:apk:local": "bash ./scripts/build-android-release.sh apk",
     "release:android:aab:local": "bash ./scripts/build-android-release.sh aab",
     "release:android:apk": "npx --yes eas-cli@latest build --platform android --profile preview --non-interactive",
@@ -65,6 +66,7 @@
     "babel-plugin-inline-import": "3.0.0",
     "babel-preset-expo": "58.0.29",
     "tailwindcss": "3.4.19",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
   }
 }

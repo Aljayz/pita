@@ -102,7 +102,7 @@ Pita works without any external server by default.
 | `PITA_SYNC_SECRET` | Desktop | Optional initial pairing secret. A secret is generated and stored if unset. |
 | `TAURI_DEV_HOST` | Desktop | Optional host for Vite development. |
 
-The live Supabase integration test also accepts `PITA_SUPABASE_URL`, `PITA_SUPABASE_PUBLISHABLE_KEY`, and `PITA_SUPABASE_EMAIL` / `PITA_SUPABASE_PASSWORD` or `PITA_SUPABASE_ACCESS_TOKEN`. Do not commit `.env` files or secrets.
+Supabase auth, relay, encryption, and media tests use an offline mock server. No live Supabase project, credentials, or special environment variables are required. Do not commit `.env` files or secrets.
 
 ## Scripts
 
@@ -115,7 +115,7 @@ The live Supabase integration test also accepts `PITA_SUPABASE_URL`, `PITA_SUPAB
 | `pnpm release:android:apk` | Build a local Android release APK. |
 | `pnpm release:android:aab` | Build a local Android release AAB. |
 | `pnpm audit:signatures` | Verify package signatures. |
-| `pnpm --filter @pita/sync-core test:live-supabase` | Run the live Supabase integration test with your own test project. |
+| `pnpm --filter @pita/sync-core test:supabase-mock` | Run the offline mocked Supabase auth, encrypted relay, and media test. |
 
 ## Development Checks
 
