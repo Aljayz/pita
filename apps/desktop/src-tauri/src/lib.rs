@@ -108,6 +108,8 @@ pub fn run() {
                 }),
                 peers: Mutex::new(BTreeMap::new()),
                 app_handle: std::sync::OnceLock::new(),
+                changes_tx: tokio::sync::broadcast::channel(64).0,
+                shutdown_tx: tokio::sync::broadcast::channel(8).0,
             });
             let _ = state.app_handle.set(app.handle().clone());
             app.manage(state.clone());

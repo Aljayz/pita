@@ -17,7 +17,6 @@ import {
 import { getPitaDatabase } from "../db/startup";
 import { createExpoLocalMutationSession } from "../db/mutations";
 import { getOrCreateDeviceId } from "../lib/device-id";
-import { triggerLiveSync } from "../sync/live-sync";
 import { getMobileHlcClock } from "./clock";
 import type { PreparedReceipt } from "./receipts";
 import type { NewAccountInput, TransactionDraftKind, TransactionSplitInput, TransactionStatus } from "./types";
@@ -292,7 +291,6 @@ export async function createTransaction(input: TransactionInput): Promise<Transa
 
     return { id, hlc: record.hlc, changedColumns: [...record.columns] };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -396,7 +394,6 @@ export async function updateTransaction(
     }
     return { id, hlc, changedColumns };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -404,7 +401,6 @@ export async function updateTransaction(
 export async function softDeleteTransaction(id: string): Promise<TransactionMutationResult> {
   const ctx = await getLocalWriteContext();
   const record = await deleteLocalRow(ctx.session, ctx.clock, "transactions", id, Date.now());
-  triggerLiveSync();
   return { id, hlc: record.hlc, changedColumns: [...record.columns] };
 }
 
@@ -492,6 +488,5 @@ export async function createAccount(input: NewAccountInput): Promise<AccountMuta
     });
     return { institutionId, accountId, hlc: accountRecord.hlc };
   });
-  triggerLiveSync();
   return result;
 }

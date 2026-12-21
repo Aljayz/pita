@@ -25,6 +25,16 @@ fn with_conn<T>(
     action(conn, &state.device_id)
 }
 
+/// Run a local database mutation and notify connected phones after it commits.
+fn with_mutation_conn<T>(
+    state: &AppState,
+    action: impl FnOnce(&Connection, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let result = with_conn(state, action)?;
+    state.notify_changes_available();
+    Ok(result)
+}
+
 fn mask_secret(secret: &str) -> String {
     let characters: Vec<char> = secret.chars().collect();
     if characters.len() <= 8 {
@@ -157,7 +167,7 @@ pub fn create_account(
     state: State<'_, Arc<AppState>>,
     input: workbench::CreateAccountInput,
 ) -> Result<String, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::create_account(conn, device, input)
     })
 }
@@ -196,7 +206,7 @@ pub fn create_transaction(
     state: State<'_, Arc<AppState>>,
     input: workbench::TransactionInput,
 ) -> Result<String, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::create_transaction(conn, device, input)
     })
 }
@@ -207,7 +217,7 @@ pub fn update_transaction(
     id: String,
     input: workbench::UpdateTransactionInput,
 ) -> Result<workbench::UpdateResult, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::update_transaction(conn, device, &id, input)
     })
 }
@@ -217,7 +227,7 @@ pub fn delete_transaction(
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<workbench::UpdateResult, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::delete_transaction(conn, device, &id)
     })
 }
@@ -228,7 +238,7 @@ pub fn bulk_assign_category(
     transaction_ids: Vec<String>,
     category_id: String,
 ) -> Result<workbench::BulkCategoryResult, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::bulk_assign_category(conn, device, transaction_ids, &category_id)
     })
 }
@@ -259,7 +269,7 @@ pub fn create_budget(
     state: State<'_, Arc<AppState>>,
     input: workbench::CreateBudgetInput,
 ) -> Result<String, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::create_budget(conn, device, input)
     })
 }
@@ -269,7 +279,7 @@ pub fn delete_budget(
     state: State<'_, Arc<AppState>>,
     id: String,
 ) -> Result<workbench::SoftDeleteResult, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::delete_budget(conn, device, &id)
     })
 }
@@ -288,7 +298,7 @@ pub fn create_recurring_bill(
     state: State<'_, Arc<AppState>>,
     input: workbench::CreateRecurringBillInput,
 ) -> Result<String, String> {
-    with_conn(state.inner(), |conn, device| {
+    with_mutation_conn(state.inner(), |conn, device| {
         workbench::create_recurring_bill(conn, device, input)
     })
 }
@@ -526,6 +536,8 @@ mod tests {
             }),
             peers: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             app_handle: std::sync::OnceLock::new(),
+            changes_tx: tokio::sync::broadcast::channel(64).0,
+            shutdown_tx: tokio::sync::broadcast::channel(8).0,
         }
     }
 

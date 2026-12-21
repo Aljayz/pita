@@ -42,7 +42,7 @@ function RootNavigator() {
   useEffect(() => {
     if (boot.status !== "ready") return;
     void syncBackgroundTaskForMode(getSyncMode());
-    return startLiveSyncLoop(1500);
+    return startLiveSyncLoop();
   }, [boot.status]);
 
   if (boot.status === "loading") {

@@ -236,7 +236,7 @@ export default function SyncSettingsScreen() {
     setSyncMode(next);
     void syncBackgroundTaskForMode(next);
     setFeedback(null);
-    if (next !== "local_only") triggerLiveSync();
+    triggerLiveSync({ reason: "pairing", immediate: true });
   };
 
   const normalizeDesktopUrl = (): string => {
@@ -262,6 +262,7 @@ export default function SyncSettingsScreen() {
       setDesktopUrl(url);
       await setPairingSecret(secret);
       setFeedback("Desktop connection saved on this device.");
+      triggerLiveSync({ reason: "pairing", immediate: true });
     } catch (saveError) {
       setError(plainError(saveError, "Could not save the desktop connection. Try again."));
     } finally {
@@ -322,6 +323,7 @@ export default function SyncSettingsScreen() {
       await setPairingSecret(secret);
       const result = await runLiveP2PSync({
         manual: true,
+        reason: "manual",
         mode: activeMode,
         desktopUrl: url,
         pairingSecret: secret,
@@ -430,7 +432,7 @@ export default function SyncSettingsScreen() {
       setPeerState("online");
       setPeerDetail("Connected to your desktop");
       setFeedback("Paired with your desktop. Your changes will sync automatically.");
-      triggerLiveSync();
+      triggerLiveSync({ reason: "pairing", immediate: true });
     } catch (pairError) {
       setPeerState("offline");
       setPeerDetail(
@@ -740,6 +742,14 @@ export default function SyncSettingsScreen() {
                   Protocol
                 </Text>
                 <Text className="mt-1 text-xs leading-4 text-muted">{copy.advanced.transport}</Text>
+                <Text className="mt-1 text-xs text-muted">
+                  Live updates:{" "}
+                  {mode === "local_only"
+                    ? "off"
+                    : liveSync.streamConnected
+                      ? "connected"
+                      : "reconnecting (90s fallback check)"}
+                </Text>
                 <Text className="mt-1 text-xs text-muted">
                   Last error: {liveSync.lastError ?? "none"}
                 </Text>

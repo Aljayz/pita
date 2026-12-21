@@ -9,7 +9,6 @@ import {
   type SqlScalar,
 } from "@pita/sync-core";
 import { getPitaDatabase } from "../db/startup";
-import { triggerLiveSync } from "../sync/live-sync";
 import { localYmd, parseLocalDateInput } from "./queries";
 import type {
   BillCadenceUnit,
@@ -300,7 +299,6 @@ export async function createRecurringBill(
     });
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -345,7 +343,6 @@ export async function updateRecurringBill(
     }
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -364,7 +361,6 @@ export async function setRecurringBillPaused(
   await ctx.session.transaction(async () => {
     await updateLocalRow(ctx.session, ctx.clock, "recurring_bills", id, { is_paused: next });
   });
-  triggerLiveSync();
   return { id };
 }
 
@@ -393,7 +389,6 @@ export async function deleteRecurringBill(id: string): Promise<{ id: string }> {
     await deleteLocalRow(ctx.session, ctx.clock, "recurring_bills", id, deletedAt);
     return { id };
   });
-  triggerLiveSync();
   return result;
 }
 
@@ -540,6 +535,5 @@ export async function markBillPaid(
     });
     return { transactionId, occurrenceId, nextDueYmd };
   });
-  triggerLiveSync();
   return result;
 }
