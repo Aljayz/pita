@@ -22,12 +22,13 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { isValidPairingSecret, parsePairingQr } from "@pita/validation";
+import { isValidPairingSecret, parseCloudQr, parsePairingQr } from "@pita/validation";
 import {
   copy,
   darkColors,
@@ -44,7 +45,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from "react-native-reanimated";
-import type { SyncMode } from "@pita/sync-core";
+import { CLOUD_SETUP_SQL, deriveSyncKeyHex, type SyncMode } from "@pita/sync-core";
 import { BottomNav } from "../../src/components/bottom-nav";
 import { countLocalChanges, listSyncCursors } from "../../src/domain/queries";
 import type { SyncCursorView } from "../../src/domain/types";
@@ -53,17 +54,32 @@ import { formatShortHash, formatSyncTime } from "../../src/lib/format";
 import {
   getDesktopSyncUrl,
   getSyncMode,
+  getWifiOnlyUploads,
   setDesktopSyncUrl,
   setSyncMode,
+  setWifiOnlyUploads,
 } from "../../src/lib/prefs";
 import {
+  clearCloudE2eeKey,
   clearSupabaseCredentials,
+  clearSupabaseSession,
   getPairingSecret,
+  loadCloudE2eeKeyHex,
   loadSupabaseCredentials,
+  saveCloudE2eeKeyHex,
   saveSupabaseCredentials,
   setPairingSecret,
 } from "../../src/lib/secure-store";
-import { testSupabaseConnection } from "../../src/lib/supabase";
+import {
+  getSupabaseSessionInfo,
+  resetPitaSupabaseClient,
+  signInWithSupabasePassword,
+  signOutSupabase,
+  signUpWithSupabasePassword,
+  testSupabaseConnection,
+  type SupabaseSessionInfo,
+} from "../../src/lib/supabase";
+import { syncBackgroundTaskForMode } from "../../src/sync/background-task";
 import { createDesktopP2PClient } from "../../src/sync/p2p-client";
 import {
   getLiveSyncSnapshot,
@@ -174,6 +190,19 @@ export default function SyncSettingsScreen() {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudMessage, setCloudMessage] = useState<string | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [sessionInfo, setSessionInfo] = useState<SupabaseSessionInfo>({
+    signedIn: false,
+    email: null,
+    userId: null,
+    expiresAt: null,
+  });
+  const [passphrase, setPassphrase] = useState("");
+  const [showPassphrase, setShowPassphrase] = useState(false);
+  const [hasE2eeKey, setHasE2eeKey] = useState(false);
+  const [wifiOnly, setWifiOnly] = useState(true);
 
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -211,21 +240,27 @@ export default function SyncSettingsScreen() {
       void (async () => {
         try {
           const id = await getOrCreateDeviceId();
-          const [secret, credentials] = await Promise.all([
+          const [secret, credentials, e2eeKeyHex] = await Promise.all([
             getPairingSecret(),
             loadSupabaseCredentials(),
+            loadCloudE2eeKeyHex(),
           ]);
           if (cancelled) return;
           setDeviceId(id);
           setMode(getSyncMode());
           setDesktopUrl(getDesktopSyncUrl());
           setPairingSecretState(secret ?? "");
+          setHasE2eeKey(Boolean(e2eeKeyHex));
+          setWifiOnly(getWifiOnlyUploads());
           if (credentials) {
             setSupabaseUrl(credentials.projectUrl);
             setSupabaseKey(credentials.publishableKey);
             setHasStoredSupabase(true);
+            const info = await getSupabaseSessionInfo(credentials);
+            if (!cancelled) setSessionInfo(info);
           } else {
             setHasStoredSupabase(false);
+            setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
           }
           refreshLocalState();
         } catch (focusError) {
@@ -269,6 +304,7 @@ export default function SyncSettingsScreen() {
   const applyMode = (next: SyncMode) => {
     setMode(next);
     setSyncMode(next);
+    void syncBackgroundTaskForMode(next);
     setFeedback(null);
     if (next !== "local_only") triggerLiveSync();
   };
@@ -439,6 +475,50 @@ export default function SyncSettingsScreen() {
   };
 
   const pairFromQr = async (raw: string) => {
+    if (/^pita:\/\/cloud\b/i.test(raw.trim())) {
+      const parsedCloud = parseCloudQr(raw);
+      if (!parsedCloud.ok) {
+        setScannerError(parsedCloud.error);
+        return;
+      }
+      try {
+        const previous = await loadSupabaseCredentials();
+        const saved = await saveSupabaseCredentials({
+          projectUrl: parsedCloud.payload.projectUrl,
+          publishableKey: parsedCloud.payload.publishableKey,
+        });
+        if (
+          previous &&
+          (previous.projectUrl !== saved.projectUrl ||
+            previous.publishableKey !== saved.publishableKey)
+        ) {
+          await clearSupabaseSession();
+        }
+        const keyHex = deriveSyncKeyHex(parsedCloud.payload.passphrase, saved.projectUrl);
+        await saveCloudE2eeKeyHex(keyHex);
+        resetPitaSupabaseClient();
+        setScannerOpen(false);
+        setScannerError(null);
+        setCloudError(null);
+        setSupabaseUrl(saved.projectUrl);
+        setSupabaseKey(saved.publishableKey);
+        setHasStoredSupabase(true);
+        setHasE2eeKey(true);
+        setPassphrase("");
+        const info = await getSupabaseSessionInfo(saved);
+        setSessionInfo(info);
+        setCloudMessage(
+          "Cloud settings imported from QR. Sign in to Supabase on this phone to start cloud sync.",
+        );
+      } catch (pairCloudError) {
+        setScannerError(plainError(pairCloudError, "Could not import cloud settings from QR."));
+      } finally {
+        scanLockedRef.current = false;
+        setScanLocked(false);
+      }
+      return;
+    }
+
     const parsed = parsePairingQr(raw);
     if (!parsed.ok) {
       setScannerError(SCAN_QR_ERROR);
@@ -517,19 +597,47 @@ export default function SyncSettingsScreen() {
     }
   };
 
+  const loadSavedCloud = async () => {
+    const credentials = await loadSupabaseCredentials();
+    if (!credentials) {
+      throw new Error("Save your project address and publishable key first.");
+    }
+    return credentials;
+  };
+
+  const persistCloudInputs = async () => {
+    const previous = await loadSupabaseCredentials();
+    const saved = await saveSupabaseCredentials({
+      projectUrl: supabaseUrl,
+      publishableKey: supabaseKey,
+    });
+    const projectChanged =
+      !previous ||
+      previous.projectUrl !== saved.projectUrl ||
+      previous.publishableKey !== saved.publishableKey;
+    if (projectChanged && previous) {
+      await clearSupabaseSession();
+      await clearCloudE2eeKey();
+    }
+    resetPitaSupabaseClient();
+    setSupabaseUrl(saved.projectUrl);
+    setSupabaseKey(saved.publishableKey);
+    setHasStoredSupabase(true);
+    return { saved, projectChanged };
+  };
+
   const handleSaveCloud = async () => {
     setCloudBusy(true);
     setCloudError(null);
     setCloudMessage(null);
     try {
-      const saved = await saveSupabaseCredentials({
-        projectUrl: supabaseUrl,
-        publishableKey: supabaseKey,
-        userAccessToken: null,
-      });
-      setSupabaseUrl(saved.projectUrl);
-      setSupabaseKey(saved.publishableKey);
-      setHasStoredSupabase(true);
+      const { saved, projectChanged } = await persistCloudInputs();
+      if (projectChanged) {
+        setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
+        setHasE2eeKey(false);
+      }
+      const info = await getSupabaseSessionInfo(saved);
+      setSessionInfo(info);
       setCloudMessage("Cloud sync settings saved on this device.");
     } catch (saveError) {
       setCloudError(plainCloudError(saveError));
@@ -538,16 +646,121 @@ export default function SyncSettingsScreen() {
     }
   };
 
+  const handleSignIn = async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudMessage(null);
+    try {
+      const { saved, projectChanged } = await persistCloudInputs();
+      if (projectChanged) {
+        setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
+        setHasE2eeKey(false);
+      }
+      const info = await signInWithSupabasePassword({
+        projectUrl: saved.projectUrl,
+        publishableKey: saved.publishableKey,
+        email,
+        password,
+      });
+      setSessionInfo(info);
+      setPassword("");
+      setCloudMessage(info.email ? `Signed in as ${info.email}.` : "Signed in to Supabase.");
+    } catch (signInError) {
+      setCloudError(plainCloudError(signInError));
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSignUp = async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudMessage(null);
+    try {
+      const { saved, projectChanged } = await persistCloudInputs();
+      if (projectChanged) {
+        setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
+        setHasE2eeKey(false);
+      }
+      const result = await signUpWithSupabasePassword({
+        projectUrl: saved.projectUrl,
+        publishableKey: saved.publishableKey,
+        email,
+        password,
+      });
+      setSessionInfo(result.info);
+      setPassword("");
+      setCloudMessage(
+        result.needsEmailConfirmation
+          ? "Account created. Check your email to confirm, then sign in."
+          : "Account created and signed in.",
+      );
+    } catch (signUpError) {
+      setCloudError(plainCloudError(signUpError));
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudMessage(null);
+    try {
+      const credentials = await loadSavedCloud();
+      await signOutSupabase(credentials);
+      resetPitaSupabaseClient();
+      setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
+      setCloudMessage("Signed out of Supabase. Cloud sync is paused until you sign in again.");
+    } catch (signOutError) {
+      setCloudError(plainError(signOutError, "Could not sign out. Try again."));
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSavePassphrase = async () => {
+    setCloudBusy(true);
+    setCloudError(null);
+    setCloudMessage(null);
+    try {
+      const keyHex = deriveSyncKeyHex(passphrase, supabaseUrl);
+      await saveCloudE2eeKeyHex(keyHex);
+      setHasE2eeKey(true);
+      setPassphrase("");
+      setCloudMessage(
+        "Encryption passphrase saved. Use the same passphrase on every device that syncs to this cloud project.",
+      );
+    } catch (passphraseError) {
+      setCloudError(plainError(passphraseError, "Could not save the encryption passphrase."));
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const toggleWifiOnly = () => {
+    const next = !wifiOnly;
+    setWifiOnly(next);
+    setWifiOnlyUploads(next);
+  };
+
   const handleDisconnectCloud = async () => {
     setCloudBusy(true);
     setCloudError(null);
     setCloudMessage(null);
     try {
       await clearSupabaseCredentials();
+      resetPitaSupabaseClient();
       setHasStoredSupabase(false);
+      setHasE2eeKey(false);
+      setSessionInfo({ signedIn: false, email: null, userId: null, expiresAt: null });
       setSupabaseUrl("");
       setSupabaseKey("");
-      setCloudMessage("Cloud sync disconnected. Your data on this device did not change.");
+      setEmail("");
+      setPassword("");
+      setPassphrase("");
+      applyMode("local_only");
+      setCloudMessage("Cloud sync disconnected. This device is back on local-only mode and your data did not change.");
     } catch (disconnectError) {
       setCloudError(plainError(disconnectError, "Could not disconnect cloud sync. Try again."));
     } finally {
@@ -813,6 +1026,27 @@ export default function SyncSettingsScreen() {
             Connect your own Supabase project for optional cloud sync. Use the publishable
             key that starts with sb_publishable_. Never paste a secret or service key here.
           </Text>
+          <View className="flex-row gap-2">
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void openScanner()}
+              className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted"
+            >
+              <QrCode size={15} color={palette.accent} />
+              <Text className="text-xs font-semibold text-ink">Scan cloud QR</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                void Share.share({ title: "Pita Supabase setup SQL", message: CLOUD_SETUP_SQL }).catch(
+                  (shareError: unknown) => setCloudError(plainError(shareError, "Could not share the setup SQL.")),
+                );
+              }}
+              className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted"
+            >
+              <Text className="text-xs font-semibold text-ink">Export setup SQL</Text>
+            </Pressable>
+          </View>
           <TextInput
             value={supabaseUrl}
             onChangeText={setSupabaseUrl}
@@ -850,6 +1084,111 @@ export default function SyncSettingsScreen() {
               <Text className="text-sm font-semibold text-accent-foreground">Save</Text>
             </Pressable>
           </View>
+          {hasStoredSupabase ? (
+            <View className="gap-2 rounded-xl border border-line bg-canvas p-3">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-xs font-semibold text-ink">Supabase account</Text>
+                <Text className={`text-[11px] font-semibold ${sessionInfo.signedIn ? "text-positive" : "text-muted"}`}>
+                  {sessionInfo.signedIn
+                    ? `Signed in${sessionInfo.email ? ` · ${sessionInfo.email}` : ""}`
+                    : "Not signed in"}
+                </Text>
+              </View>
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="you@example.com"
+                placeholderTextColor={palette.muted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                className="rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink"
+                accessibilityLabel="Supabase email"
+              />
+              <SecretInput
+                value={password}
+                onChangeText={setPassword}
+                visible={showPassword}
+                onToggleVisible={() => setShowPassword((current) => !current)}
+                placeholder="Supabase password"
+                accessibilityLabel="Supabase password"
+              />
+              <View className="flex-row gap-2">
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={cloudBusy}
+                  onPress={() => void handleSignIn()}
+                  className="flex-1 items-center rounded-xl bg-accent py-2.5 active:opacity-85 disabled:opacity-60"
+                >
+                  <Text className="text-sm font-semibold text-accent-foreground">Sign in</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={cloudBusy}
+                  onPress={() => void handleSignUp()}
+                  className="flex-1 items-center rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted disabled:opacity-60"
+                >
+                  <Text className="text-sm font-semibold text-ink">Create account</Text>
+                </Pressable>
+              </View>
+              {sessionInfo.signedIn ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={cloudBusy}
+                  onPress={() => void handleSignOut()}
+                  className="items-center rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted disabled:opacity-60"
+                >
+                  <Text className="text-sm font-semibold text-ink">Sign out</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
+          {hasStoredSupabase ? (
+            <View className="gap-2 rounded-xl border border-line bg-canvas p-3">
+              <View className="flex-row items-center justify-between gap-2">
+                <Text className="text-xs font-semibold text-ink">Cloud encryption</Text>
+                <Text className={`text-[11px] font-semibold ${hasE2eeKey ? "text-positive" : "text-warning"}`}>
+                  {hasE2eeKey ? "Passphrase saved" : "Passphrase needed"}
+                </Text>
+              </View>
+              <Text className="text-[11px] leading-4 text-muted">
+                Values and receipt photos are encrypted on this device before upload. Use the same
+                passphrase on every device for this project.
+              </Text>
+              <SecretInput
+                value={passphrase}
+                onChangeText={setPassphrase}
+                visible={showPassphrase}
+                onToggleVisible={() => setShowPassphrase((current) => !current)}
+                placeholder="Sync passphrase (12+ characters)"
+                accessibilityLabel="Cloud encryption passphrase"
+              />
+              <Pressable
+                accessibilityRole="button"
+                disabled={cloudBusy || passphrase.length === 0}
+                onPress={() => void handleSavePassphrase()}
+                className="items-center rounded-xl border border-line bg-surface py-2.5 active:bg-surface-muted disabled:opacity-60"
+              >
+                <Text className="text-sm font-semibold text-ink">Save passphrase</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {hasStoredSupabase ? (
+            <Pressable
+              accessibilityRole="button"
+              disabled={cloudBusy}
+              onPress={toggleWifiOnly}
+              className="flex-row items-center justify-between rounded-xl border border-line bg-canvas px-3 py-2.5 active:bg-surface-muted"
+            >
+              <Text className="text-xs font-medium text-ink">Upload receipts on Wi-Fi only</Text>
+              <Text className={`text-[11px] font-semibold ${wifiOnly ? "text-positive" : "text-muted"}`}>
+                {wifiOnly ? "On" : "Off"}
+              </Text>
+            </Pressable>
+          ) : null}
+
           {hasStoredSupabase ? (
             <Pressable
               accessibilityRole="button"
@@ -966,9 +1305,9 @@ export default function SyncSettingsScreen() {
         >
           <View className="flex-row items-center justify-between px-5 py-4">
             <View className="flex-1 pr-3">
-              <Text className="text-base font-semibold text-white">Scan desktop QR code</Text>
+              <Text className="text-base font-semibold text-white">Scan Pita QR code</Text>
               <Text className="mt-0.5 text-xs text-white/65">
-                On your desktop, open Sync and select Show pairing QR code.
+                Scan the desktop pairing QR code, or a cloud pairing QR code from desktop Sync.
               </Text>
             </View>
             <Pressable

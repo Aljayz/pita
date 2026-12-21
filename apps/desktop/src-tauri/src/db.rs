@@ -728,6 +728,149 @@ pub fn apply_remote_changes(
     Ok(summary)
 }
 
+#[derive(Debug, Clone)]
+pub struct SyncCursorRow {
+    pub last_pulled_hlc: Option<String>,
+    pub last_pushed_hlc: Option<String>,
+}
+
+pub fn get_sync_cursor(
+    conn: &Connection,
+    peer_key: &str,
+) -> Result<Option<SyncCursorRow>, String> {
+    conn.query_row(
+        "SELECT last_pulled_hlc, last_pushed_hlc
+         FROM sync_cursors WHERE peer_key = ?1",
+        params![peer_key],
+        |row| {
+            let pulled: String = row.get(0)?;
+            let pushed: String = row.get(1)?;
+            Ok(SyncCursorRow {
+                last_pulled_hlc: if pulled.is_empty() { None } else { Some(pulled) },
+                last_pushed_hlc: if pushed.is_empty() { None } else { Some(pushed) },
+            })
+        },
+    )
+    .optional()
+    .map_err(|error| error.to_string())
+}
+
+pub fn save_sync_cursor(
+    conn: &Connection,
+    peer_key: &str,
+    last_pulled_hlc: Option<&str>,
+    last_pushed_hlc: Option<&str>,
+    last_success_at: i64,
+    last_error: Option<&str>,
+) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO sync_cursors
+           (peer_key, last_pulled_hlc, last_pushed_hlc, last_success_at, last_error)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(peer_key) DO UPDATE SET
+           last_pulled_hlc = CASE WHEN excluded.last_pulled_hlc != ''
+             THEN excluded.last_pulled_hlc ELSE sync_cursors.last_pulled_hlc END,
+           last_pushed_hlc = CASE WHEN excluded.last_pushed_hlc != ''
+             THEN excluded.last_pushed_hlc ELSE sync_cursors.last_pushed_hlc END,
+           last_success_at = excluded.last_success_at,
+           last_error = excluded.last_error",
+        params![
+            peer_key,
+            last_pulled_hlc.unwrap_or(""),
+            last_pushed_hlc.unwrap_or(""),
+            last_success_at,
+            last_error,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Local outbox changes for cloud push, with HLC page-boundary alignment.
+pub fn list_outbox_changes(
+    conn: &Connection,
+    since_hlc: Option<&str>,
+    limit: u32,
+) -> Result<Vec<HlcChangeRow>, String> {
+    let since = since_hlc.filter(|value| !value.is_empty());
+    let offset = i64::from(limit.max(1)) - 1;
+    let mut statement = conn
+        .prepare(
+            "SELECT hlc, table_name, row_id, column_name, value_json, origin_device_id, applied_locally
+             FROM hlc_changes
+             WHERE applied_locally = 1
+               AND (?1 IS NULL OR hlc > ?1)
+               AND (
+                 NOT EXISTS (
+                   SELECT 1 FROM hlc_changes
+                   WHERE applied_locally = 1 AND (?1 IS NULL OR hlc > ?1)
+                   ORDER BY hlc ASC, table_name ASC, row_id ASC, column_name ASC
+                   LIMIT 1 OFFSET ?2
+                 )
+                 OR hlc <= (
+                   SELECT hlc FROM hlc_changes
+                   WHERE applied_locally = 1 AND (?1 IS NULL OR hlc > ?1)
+                   ORDER BY hlc ASC, table_name ASC, row_id ASC, column_name ASC
+                   LIMIT 1 OFFSET ?2
+                 )
+               )
+             ORDER BY hlc ASC, table_name ASC, row_id ASC, column_name ASC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![since, offset], |row| {
+            Ok(HlcChangeRow {
+                hlc: row.get(0)?,
+                table_name: row.get(1)?,
+                row_id: row.get(2)?,
+                column_name: row.get(3)?,
+                value_json: row.get(4)?,
+                origin_device_id: row.get(5)?,
+                applied_locally: row.get(6)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut changes = Vec::new();
+    for row in rows {
+        changes.push(row.map_err(|error| error.to_string())?);
+    }
+    Ok(changes)
+}
+
+pub struct ReceiptMediaRow {
+    pub sha256: String,
+    pub mime_type: String,
+}
+
+/// Media blobs referenced by active receipt rows (same set the mobile app uploads).
+pub fn list_receipt_media_rows(conn: &Connection) -> Result<Vec<ReceiptMediaRow>, String> {
+    let mut statement = conn
+        .prepare(
+            "SELECT DISTINCT tr.media_sha256 AS sha256, ma.mime_type AS mime_type
+             FROM transaction_receipts tr
+             JOIN transactions t ON t.id = tr.transaction_id
+             JOIN media_assets ma ON ma.sha256 = tr.media_sha256
+             WHERE tr.deleted_at IS NULL
+               AND t.deleted_at IS NULL
+               AND ma.deleted_at IS NULL
+             ORDER BY tr.media_sha256 ASC",
+        )
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(ReceiptMediaRow {
+                sha256: row.get(0)?,
+                mime_type: row.get(1)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+    let mut media = Vec::new();
+    for row in rows {
+        media.push(row.map_err(|error| error.to_string())?);
+    }
+    Ok(media)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

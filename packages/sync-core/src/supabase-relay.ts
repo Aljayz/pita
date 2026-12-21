@@ -4,6 +4,8 @@ import {
   type CloudRelayProvider,
   type MediaUploadResult,
 } from "./cloud-relay";
+import type { CloudE2ee } from "./e2ee";
+import { E2eeError } from "./e2ee";
 import { compareHlc } from "./hlc";
 import { isValidSha256Hex } from "./media-cas";
 import type { HlcChange, PullSyncRequest, PullSyncResponse, PushSyncRequest, PushSyncResponse } from "./wire";
@@ -31,6 +33,8 @@ export interface SupabaseCloudRelayOptions {
   peerKey?: string;
   fetchImpl?: typeof fetch;
   storageBucket?: string;
+  /** Optional client-side encryption. When set, all values and media are sealed before upload. */
+  e2ee?: CloudE2ee | null;
 }
 
 /** Hard guard: reject secret/service_role/legacy keys, accept only sb_publishable_.... */
@@ -148,6 +152,7 @@ export function createSupabaseCloudRelay(options: SupabaseCloudRelayOptions): Cl
   const peerKey = options.peerKey ?? defaultPeerKey(projectUrl);
   const fetchImpl = options.fetchImpl ?? (globalThis.fetch.bind(globalThis) as typeof fetch);
   const bucket = options.storageBucket ?? SUPABASE_MEDIA_BUCKET;
+  const e2ee = options.e2ee ?? null;
 
   const baseHeaders = (): Record<string, string> => {
     const headers: Record<string, string> = { apikey: publishableKey };
@@ -245,7 +250,20 @@ export function createSupabaseCloudRelay(options: SupabaseCloudRelayOptions): Cl
       if (!Array.isArray(payload)) {
         throw new CloudRelayError("invalid_response", "Supabase pull response was not an array.");
       }
-      const changes = payload.map(toHlcChange);
+      let changes = payload.map(toHlcChange);
+      if (e2ee) {
+        try {
+          changes = changes.map((change) => ({
+            ...change,
+            value_json: e2ee.decryptChangeValue(change.value_json, change),
+          }));
+        } catch (error) {
+          if (error instanceof E2eeError) {
+            throw new CloudRelayError("decryption", error.message);
+          }
+          throw error;
+        }
+      }
       return { changes, has_more: changes.length >= pull.limit };
     },
 
@@ -258,7 +276,7 @@ export function createSupabaseCloudRelay(options: SupabaseCloudRelayOptions): Cl
         table_name: change.table_name,
         row_id: change.row_id,
         column_name: change.column_name,
-        value_json: change.value_json,
+        value_json: e2ee ? e2ee.encryptChangeValue(change.value_json, change) : change.value_json,
         origin_device_id: change.origin_device_id,
       }));
       const response = await request(
@@ -322,13 +340,23 @@ export function createSupabaseCloudRelay(options: SupabaseCloudRelayOptions): Cl
         throw new CloudRelayError("server", `Supabase media download failed with HTTP ${response.status}.`, response.status);
       }
       const buffer = await response.arrayBuffer();
-      return new Uint8Array(buffer);
+      const downloaded = new Uint8Array(buffer);
+      if (!e2ee) return downloaded;
+      try {
+        return e2ee.decryptMedia(downloaded, sha256);
+      } catch (error) {
+        if (error instanceof E2eeError) {
+          throw new CloudRelayError("decryption", error.message);
+        }
+        throw error;
+      }
     },
 
     async putMedia(sha256: string, bytes: Uint8Array, contentType: string): Promise<MediaUploadResult> {
       if (!isValidSha256Hex(sha256)) {
         throw new RangeError("Media sha256 must be 64 lowercase hex characters");
       }
+      const uploadBytes = e2ee ? e2ee.encryptMedia(bytes, sha256) : bytes;
       const response = await request(
         `/storage/v1/object/${mediaPath(sha256)}`,
         {
@@ -338,7 +366,7 @@ export function createSupabaseCloudRelay(options: SupabaseCloudRelayOptions): Cl
             "Content-Type": contentType,
             "x-upsert": "true",
           },
-          body: bytes as unknown as BodyInit,
+          body: uploadBytes as unknown as BodyInit,
         },
         "put media",
       );

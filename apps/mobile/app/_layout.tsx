@@ -4,6 +4,9 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { initializePitaDatabase } from "../src/db/startup";
+import { getSyncMode } from "../src/lib/prefs";
+import { syncBackgroundTaskForMode } from "../src/sync/background-task";
+import "../src/sync/background-task";
 import { startLiveSyncLoop } from "../src/sync/live-sync";
 import { ThemeProvider, useTheme } from "../src/theme/theme";
 import "../global.css";
@@ -38,6 +41,7 @@ function RootNavigator() {
 
   useEffect(() => {
     if (boot.status !== "ready") return;
+    void syncBackgroundTaskForMode(getSyncMode());
     return startLiveSyncLoop(1500);
   }, [boot.status]);
 

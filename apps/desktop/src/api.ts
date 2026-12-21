@@ -377,3 +377,63 @@ export interface MediaBlob {
 export function getMediaBlob(sha256: string): Promise<MediaBlob> {
   return invoke("get_media_blob", { sha256 });
 }
+
+export interface CloudStatus {
+  projectUrl: string | null;
+  publishableKeyMasked: string | null;
+  signedIn: boolean;
+  email: string | null;
+  e2eeEnabled: boolean;
+}
+
+export interface CloudAuthResult {
+  signedIn: boolean;
+  email: string | null;
+  message: string;
+}
+
+export interface CloudSyncSummary {
+  peerKey: string;
+  pullReceived: number;
+  conflictsResolved: number;
+  pushedChanges: number;
+  mediaUploaded: number;
+  mediaDownloaded: number;
+  mediaAlreadyPresent: number;
+  mediaErrors: string[];
+}
+
+export function cloudStatus(): Promise<CloudStatus> {
+  return invoke("cloud_status");
+}
+
+export function cloudSaveCredentials(
+  projectUrl: string,
+  publishableKey: string,
+): Promise<CloudStatus> {
+  return invoke("cloud_save_credentials", { projectUrl, publishableKey });
+}
+
+export function cloudSetPassphrase(passphrase: string): Promise<CloudStatus> {
+  return invoke("cloud_set_passphrase", { passphrase });
+}
+
+export function cloudSignIn(email: string, password: string): Promise<CloudAuthResult> {
+  return invoke("cloud_sign_in", { email, password });
+}
+
+export function cloudSignUp(email: string, password: string): Promise<CloudAuthResult> {
+  return invoke("cloud_sign_up", { email, password });
+}
+
+export function cloudSignOut(): Promise<CloudStatus> {
+  return invoke("cloud_sign_out");
+}
+
+export function cloudDisconnect(): Promise<CloudStatus> {
+  return invoke("cloud_disconnect");
+}
+
+export function cloudSyncNow(): Promise<CloudSyncSummary> {
+  return invoke("cloud_sync_now");
+}

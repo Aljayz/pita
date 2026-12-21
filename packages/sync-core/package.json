@@ -14,6 +14,8 @@
     "test:live-supabase": "vitest run tests/live-supabase.test.ts"
   },
   "dependencies": {
+    "@noble/ciphers": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@pita/shared-schema": "workspace:*"
   },
   "devDependencies": {

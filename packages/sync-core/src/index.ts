@@ -5,6 +5,8 @@ export * from "./lww";
 export * from "./local-mutations";
 export * from "./media-cas";
 export * from "./cloud-relay";
+export * from "./e2ee";
+export * from "./cloud-setup-sql";
 export * from "./supabase-relay";
 export * from "./sync-store";
 export * from "./sync-engine";

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@pita/shared-schema": "workspace:*",
+    "@pita/sync-core": "workspace:*",
     "@pita/ui-tokens": "workspace:*",
     "@pita/validation": "workspace:*",
     "@tauri-apps/api": "2.13.0",
