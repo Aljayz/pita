@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   CalendarClock,
   Plus,
@@ -32,9 +33,13 @@ import {
   type OverviewPayload,
   type RecurringBillView,
 } from "../api";
+import { AccountEditor } from "../components/account-editor";
 import { BillEditor } from "../components/bill-editor";
 import { TransactionEditor } from "../components/transaction-editor";
+import { TransferEditor } from "../components/transfer-editor";
 import { Button, EmptyState, ErrorBanner, Pill } from "../components/primitives";
+import { SyncStatusLabel } from "../components/sync-status-label";
+import type { SyncUiStatus } from "../sync-ui";
 import { useTheme } from "../theme";
 import type { ViewKey } from "../App";
 
@@ -65,13 +70,17 @@ export function OverviewView({
   categories,
   notify,
   onNavigate,
+  onDataChanged,
   syncRevision = 0,
+  uiStatus,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
   onNavigate: (view: ViewKey) => void;
+  onDataChanged: () => void;
   syncRevision?: number;
+  uiStatus: SyncUiStatus;
 }) {
   const { palette } = useTheme();
   const [data, setData] = useState<OverviewPayload | null>(null);
@@ -80,6 +89,8 @@ export function OverviewView({
   const [error, setError] = useState<string | null>(null);
   const [billEditorOpen, setBillEditorOpen] = useState(false);
   const [txEditorOpen, setTxEditorOpen] = useState(false);
+  const [accountEditorOpen, setAccountEditorOpen] = useState(false);
+  const [transferEditorOpen, setTransferEditorOpen] = useState(false);
 
   const month = useMemo(() => monthWindow(), []);
 
@@ -213,10 +224,6 @@ export function OverviewView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => setBillEditorOpen(true)}>
-            <CalendarClock size={14} />
-            Add bill
-          </Button>
           <Button variant="primary" onClick={() => setTxEditorOpen(true)}>
             <Plus size={14} />
             New transaction
@@ -256,11 +263,26 @@ export function OverviewView({
                       {stats.missingNetWorth ? " Some currencies have no exchange rate and are not included." : ""}
                     </p>
                   </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setTransferEditorOpen(true)}
+                      className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-line bg-surface-muted/60 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
+                    >
+                      <ArrowLeftRight size={15} className="text-accent" />
+                      Transfer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAccountEditorOpen(true)}
+                      className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-line bg-surface-muted/60 text-sm font-semibold text-ink transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
+                    >
+                      <Wallet size={15} className="text-accent" />
+                      + Account
+                    </button>
+                  </div>
                   <div className="flex items-center gap-4 border-t border-line pt-3 text-xs text-muted">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                      Works offline
-                    </span>
+                    <SyncStatusLabel status={uiStatus} variant="hero" />
                     <span className="inline-flex items-center gap-1.5">
                       <span className="h-1.5 w-1.5 rounded-full bg-muted/50" />
                       {data.accounts.length} {data.accounts.length === 1 ? "account" : "accounts"} total
@@ -448,7 +470,7 @@ export function OverviewView({
                 action={
                   <button
                     type="button"
-                    onClick={() => onNavigate("transactions")}
+                    onClick={() => onNavigate("ledger")}
                     className="text-xs font-semibold text-accent hover:underline"
                   >
                     Open ledger
@@ -531,7 +553,7 @@ export function OverviewView({
                     onClick={() => onNavigate("accounts")}
                     className="text-xs font-semibold text-accent hover:underline"
                   >
-                    Manage
+                    Manage ›
                   </button>
                 }
               >
@@ -547,34 +569,40 @@ export function OverviewView({
                         account.institutionName,
                       );
                       return (
-                        <li key={account.id} className="flex items-center gap-3 px-4 py-2.5">
-                          <span
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold"
-                            style={{
-                              backgroundColor: account.brandColor ?? fallback.backgroundColor,
-                              color: contrastTextFor(
-                                account.brandColor ?? fallback.backgroundColor,
-                              ),
-                            }}
+                        <li key={account.id}>
+                          <button
+                            type="button"
+                            onClick={() => onNavigate("accounts")}
+                            className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/35"
                           >
-                            {fallback.initials}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium text-ink">
-                              {account.name}
-                            </div>
-                            <div className="truncate text-[11px] text-muted">
-                              {account.institutionName}
-                              {account.includeInNetWorth !== 1 ? " · tracking only" : ""}
-                            </div>
-                          </div>
-                          <span
-                            className={`amount-value shrink-0 text-sm font-semibold ${
-                              account.balanceMinor < 0 ? "text-negative" : "text-ink"
-                            }`}
-                          >
-                            {formatMinor(account.balanceMinor, account.currencyCode)}
-                          </span>
+                            <span
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold"
+                              style={{
+                                backgroundColor: account.brandColor ?? fallback.backgroundColor,
+                                color: contrastTextFor(
+                                  account.brandColor ?? fallback.backgroundColor,
+                                ),
+                              }}
+                            >
+                              {fallback.initials}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-ink">
+                                {account.name}
+                              </span>
+                              <span className="block truncate text-[11px] text-muted">
+                                {account.institutionName}
+                                {account.includeInNetWorth !== 1 ? " · tracking only" : ""}
+                              </span>
+                            </span>
+                            <span
+                              className={`amount-value shrink-0 text-sm font-semibold ${
+                                account.balanceMinor < 0 ? "text-negative" : "text-ink"
+                              }`}
+                            >
+                              {formatMinor(account.balanceMinor, account.currencyCode)}
+                            </span>
+                          </button>
                         </li>
                       );
                     })}
@@ -596,6 +624,7 @@ export function OverviewView({
           setTxEditorOpen(false);
           notify("ok", message);
           void load();
+          onDataChanged();
         }}
         notify={notify}
       />
@@ -608,6 +637,28 @@ export function OverviewView({
           setBillEditorOpen(false);
           notify("ok", message);
           void load();
+          onDataChanged();
+        }}
+      />
+      <AccountEditor
+        open={accountEditorOpen}
+        onClose={() => setAccountEditorOpen(false)}
+        onSaved={(message) => {
+          setAccountEditorOpen(false);
+          notify("ok", message);
+          void load();
+          onDataChanged();
+        }}
+      />
+      <TransferEditor
+        open={transferEditorOpen}
+        accounts={editorAccounts}
+        onClose={() => setTransferEditorOpen(false)}
+        onSaved={(message) => {
+          setTransferEditorOpen(false);
+          notify("ok", message);
+          void load();
+          onDataChanged();
         }}
       />
     </div>

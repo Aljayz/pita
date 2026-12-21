@@ -230,15 +230,17 @@ export function TransactionsView({
   categories,
   notify,
   syncRevision = 0,
+  initialAccountFilter = null,
 }: {
   accounts: AccountView[];
   categories: CategoryView[];
   notify: (kind: "ok" | "error", message: string) => void;
   syncRevision?: number;
+  initialAccountFilter?: string | null;
 }) {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [accountFilter, setAccountFilter] = useState("");
+  const [accountFilter, setAccountFilter] = useState(initialAccountFilter ?? "");
   const [categoryFilter, setCategoryFilter] = useState("");
 
   const [rows, setRows] = useState<TransactionView[]>([]);
@@ -537,7 +539,7 @@ export function TransactionsView({
       <div className="flex items-start justify-between gap-4 px-7 pb-3 pt-6">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-semibold tracking-tight text-ink">Transactions</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-ink">Ledger</h1>
           </div>
           <p className="mt-0.5 text-xs text-muted">
             Edit amounts or categories right in the list. Changes save automatically.

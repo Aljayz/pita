@@ -266,6 +266,39 @@ export interface PeerActivityView {
   requestCount: number;
 }
 
+export interface UpdateAccountInput {
+  institutionName: string;
+  institutionKind: string;
+  accountName: string;
+  accountType: string;
+  currencyCode: string;
+  openingBalanceMinor: number;
+  includeInNetWorth: boolean;
+}
+
+export interface CreateTransferInput {
+  fromAccountId: string;
+  toAccountId: string;
+  amountMinor: number;
+  occurredAt: number;
+  notes?: string | null;
+}
+
+export interface MarkBillPaidResult {
+  transactionId: string;
+  occurrenceId: string;
+  nextDueYmd: string;
+}
+
+export interface BillPaymentTransactionView {
+  id: string;
+  recurringBillId: string;
+  title: string;
+  amountMinor: number;
+  currencyCode: string;
+  occurredAt: number;
+}
+
 export function workbenchOverview(): Promise<OverviewPayload> {
   return invoke("workbench_overview");
 }
@@ -337,6 +370,38 @@ export function listRecurringBills(): Promise<RecurringBillView[]> {
 
 export function createRecurringBill(input: CreateRecurringBillInput): Promise<string> {
   return invoke("create_recurring_bill", { input });
+}
+
+export function updateAccount(id: string, input: UpdateAccountInput): Promise<UpdateResult> {
+  return invoke("update_account", { id, input });
+}
+
+export function deleteAccount(id: string): Promise<UpdateResult> {
+  return invoke("delete_account", { id });
+}
+
+export function createTransfer(input: CreateTransferInput): Promise<string> {
+  return invoke("create_transfer", { input });
+}
+
+export function markBillPaid(
+  billId: string,
+  paidAt: number,
+  occurredAt: number,
+): Promise<MarkBillPaidResult> {
+  return invoke("mark_bill_paid", { billId, paidAt, occurredAt });
+}
+
+export function setRecurringBillPaused(id: string, paused: boolean): Promise<UpdateResult> {
+  return invoke("set_recurring_bill_paused", { id, paused });
+}
+
+export function deleteRecurringBill(id: string): Promise<SoftDeleteResult> {
+  return invoke("delete_recurring_bill", { id });
+}
+
+export function listBillPaymentTransactions(): Promise<BillPaymentTransactionView[]> {
+  return invoke("list_bill_payment_transactions");
 }
 
 export function syncStatus(): Promise<SyncStatus> {

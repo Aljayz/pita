@@ -1947,6 +1947,670 @@ pub fn create_recurring_bill(
 }
 
 // ---------------------------------------------------------------------------
+// Account editing and removal
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAccountInput {
+    pub institution_name: String,
+    pub institution_kind: String,
+    pub account_name: String,
+    pub account_type: String,
+    pub currency_code: String,
+    pub opening_balance_minor: i64,
+    #[serde(default)]
+    pub include_in_net_worth: Option<bool>,
+}
+
+struct ExistingAccount {
+    institution_id: String,
+    account_name: String,
+    account_type: String,
+    currency_code: String,
+    opening_balance_minor: i64,
+    include_in_net_worth: i64,
+    account_updated_hlc: String,
+    institution_name: String,
+    institution_kind: String,
+}
+
+pub fn update_account(
+    conn: &Connection,
+    device_id: &str,
+    id: &str,
+    input: UpdateAccountInput,
+) -> Result<UpdateResult, String> {
+    let existing = conn
+        .query_row(
+            "SELECT a.institution_id, a.name, a.account_type, a.currency_code, \
+                    a.opening_balance_minor, a.include_in_net_worth, a.updated_hlc, \
+                    i.name, i.kind \
+             FROM accounts a JOIN institutions i ON i.id = a.institution_id \
+             WHERE a.id = ?1 AND a.deleted_at IS NULL AND i.deleted_at IS NULL",
+            params![id],
+            |row| {
+                Ok(ExistingAccount {
+                    institution_id: row.get(0)?,
+                    account_name: row.get(1)?,
+                    account_type: row.get(2)?,
+                    currency_code: row.get(3)?,
+                    opening_balance_minor: row.get(4)?,
+                    include_in_net_worth: row.get(5)?,
+                    account_updated_hlc: row.get(6)?,
+                    institution_name: row.get(7)?,
+                    institution_kind: row.get(8)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| format!("failed to read account: {error}"))?
+        .ok_or_else(|| "Account not found.".to_string())?;
+
+    let institution_name = required_text(&input.institution_name, 120, "Institution name")?;
+    let account_name = required_text(&input.account_name, 120, "Account name")?;
+    let institution_kind = input.institution_kind.trim();
+    if !INSTITUTION_KINDS.contains(&institution_kind) {
+        return Err("Choose a valid institution kind.".to_string());
+    }
+    let account_type = input.account_type.trim();
+    if !ACCOUNT_TYPES.contains(&account_type) {
+        return Err("Choose a valid account type.".to_string());
+    }
+    let currency_code = clean_currency(&input.currency_code)?;
+    let include_in_net_worth = if input.include_in_net_worth.unwrap_or(true) {
+        1
+    } else {
+        0
+    };
+
+    let mut institution_changes = RowValues::new();
+    if existing.institution_name != institution_name {
+        institution_changes.insert("name".to_string(), text_value(&institution_name));
+    }
+    if existing.institution_kind != institution_kind {
+        institution_changes.insert("kind".to_string(), text_value(institution_kind));
+    }
+    let mut account_changes = RowValues::new();
+    if existing.account_name != account_name {
+        account_changes.insert("name".to_string(), text_value(&account_name));
+    }
+    if existing.account_type != account_type {
+        account_changes.insert("account_type".to_string(), text_value(account_type));
+    }
+    if existing.currency_code != currency_code {
+        account_changes.insert("currency_code".to_string(), text_value(&currency_code));
+    }
+    if existing.opening_balance_minor != input.opening_balance_minor {
+        account_changes.insert(
+            "opening_balance_minor".to_string(),
+            int_value(input.opening_balance_minor),
+        );
+    }
+    if existing.include_in_net_worth != include_in_net_worth {
+        account_changes.insert(
+            "include_in_net_worth".to_string(),
+            int_value(include_in_net_worth),
+        );
+    }
+    if institution_changes.is_empty() && account_changes.is_empty() {
+        return Ok(UpdateResult {
+            id: id.to_string(),
+            hlc: existing.account_updated_hlc,
+            changed_columns: Vec::new(),
+        });
+    }
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let mut latest_hlc = existing.account_updated_hlc;
+    let mut changed_columns = Vec::new();
+    if !institution_changes.is_empty() {
+        let outcome = update_local_row_raw(
+            &tx,
+            device_id,
+            "institutions",
+            &existing.institution_id,
+            &institution_changes,
+        )?;
+        latest_hlc = outcome.hlc;
+        changed_columns.extend(
+            outcome
+                .changed_columns
+                .into_iter()
+                .map(|column| format!("institution.{column}")),
+        );
+    }
+    if !account_changes.is_empty() {
+        let outcome = update_local_row_raw(&tx, device_id, "accounts", id, &account_changes)?;
+        latest_hlc = outcome.hlc;
+        changed_columns.extend(outcome.changed_columns);
+    }
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(UpdateResult {
+        id: id.to_string(),
+        hlc: latest_hlc,
+        changed_columns,
+    })
+}
+
+pub fn delete_account(
+    conn: &Connection,
+    device_id: &str,
+    id: &str,
+) -> Result<UpdateResult, String> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM accounts WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("failed to read account: {error}"))?;
+    if exists.is_none() {
+        return Err("Account not found or already removed.".to_string());
+    }
+    let mut changes = RowValues::new();
+    changes.insert("deleted_at".to_string(), int_value(now_ms()));
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let outcome = update_local_row_raw(&tx, device_id, "accounts", id, &changes)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(UpdateResult {
+        id: id.to_string(),
+        hlc: outcome.hlc,
+        changed_columns: outcome.changed_columns,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Transfers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateTransferInput {
+    pub from_account_id: String,
+    pub to_account_id: String,
+    pub amount_minor: i64,
+    pub occurred_at: i64,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+fn account_name_for(conn: &Connection, account_id: &str) -> Result<String, String> {
+    conn.query_row(
+        "SELECT name FROM accounts WHERE id = ?1 AND deleted_at IS NULL",
+        params![account_id],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|error| format!("failed to read account: {error}"))?
+    .ok_or_else(|| "Choose existing accounts for the transfer.".to_string())
+}
+
+pub fn create_transfer(
+    conn: &Connection,
+    device_id: &str,
+    input: CreateTransferInput,
+) -> Result<String, String> {
+    let from_id = input.from_account_id.trim();
+    let to_id = input.to_account_id.trim();
+    if from_id.is_empty() || to_id.is_empty() {
+        return Err("Choose both accounts for the transfer.".to_string());
+    }
+    if from_id == to_id {
+        return Err("Choose two different accounts for the transfer.".to_string());
+    }
+    if input.amount_minor <= 0 {
+        return Err("Transfer amount must be greater than zero.".to_string());
+    }
+    if input.amount_minor > 9_000_000_000_000_000 {
+        return Err("Transfer amount is too large.".to_string());
+    }
+    if input.occurred_at < 0 {
+        return Err("Transfer date is invalid.".to_string());
+    }
+    let notes = optional_text(input.notes, 4000, "Notes")?;
+    let from_currency = ensure_account_exists(conn, from_id)?;
+    let to_currency = ensure_account_exists(conn, to_id)?;
+    if from_currency != to_currency {
+        return Err("Choose two accounts with the same currency for a transfer.".to_string());
+    }
+    let from_name = account_name_for(conn, from_id)?;
+    let to_name = account_name_for(conn, to_id)?;
+    let group_id = generate_uuid_v7()?;
+    let out_id = generate_uuid_v7()?;
+    let in_id = generate_uuid_v7()?;
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+
+    let mut out_row = RowValues::new();
+    out_row.insert("id".to_string(), text_value(&out_id));
+    out_row.insert("account_id".to_string(), text_value(from_id));
+    out_row.insert("transfer_peer_account_id".to_string(), text_value(to_id));
+    out_row.insert("transfer_group_id".to_string(), text_value(&group_id));
+    out_row.insert("kind".to_string(), text_value("transfer_out"));
+    out_row.insert("amount_minor".to_string(), int_value(input.amount_minor));
+    out_row.insert("currency_code".to_string(), text_value(&from_currency));
+    out_row.insert("occurred_at".to_string(), int_value(input.occurred_at));
+    out_row.insert("title".to_string(), text_value(format!("Transfer to {to_name}")));
+    out_row.insert("notes".to_string(), optional_text_value(notes.clone()));
+    out_row.insert("status".to_string(), text_value("cleared"));
+    insert_local_row_raw(&tx, device_id, "transactions", &out_row)?;
+
+    let mut in_row = RowValues::new();
+    in_row.insert("id".to_string(), text_value(&in_id));
+    in_row.insert("account_id".to_string(), text_value(to_id));
+    in_row.insert("transfer_peer_account_id".to_string(), text_value(from_id));
+    in_row.insert("transfer_group_id".to_string(), text_value(&group_id));
+    in_row.insert("kind".to_string(), text_value("transfer_in"));
+    in_row.insert("amount_minor".to_string(), int_value(input.amount_minor));
+    in_row.insert("currency_code".to_string(), text_value(&to_currency));
+    in_row.insert("occurred_at".to_string(), int_value(input.occurred_at));
+    in_row.insert("title".to_string(), text_value(format!("Transfer from {from_name}")));
+    in_row.insert("notes".to_string(), optional_text_value(notes));
+    in_row.insert("status".to_string(), text_value("cleared"));
+    insert_local_row_raw(&tx, device_id, "transactions", &in_row)?;
+
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(group_id)
+}
+
+// ---------------------------------------------------------------------------
+// Recurring bill actions
+// ---------------------------------------------------------------------------
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+fn ymd_parts(ymd: &str) -> Result<(i32, u32, u32), String> {
+    let cleaned = clean_ymd(ymd, "Date")?;
+    let year: i32 = cleaned[0..4]
+        .parse()
+        .map_err(|_| "Date is not a valid calendar date.".to_string())?;
+    let month: u32 = cleaned[5..7]
+        .parse()
+        .map_err(|_| "Date is not a valid calendar date.".to_string())?;
+    let day: u32 = cleaned[8..10]
+        .parse()
+        .map_err(|_| "Date is not a valid calendar date.".to_string())?;
+    if day == 0 || day > days_in_month(year, month) {
+        return Err("Date is not a valid calendar date.".to_string());
+    }
+    Ok((year, month, day))
+}
+
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = year as i64 - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let shifted_month = if month > 2 {
+        month as i64 - 3
+    } else {
+        month as i64 + 9
+    };
+    let doy = (153 * shifted_month + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (
+        (if month <= 2 { year + 1 } else { year }) as i32,
+        month,
+        day,
+    )
+}
+
+fn format_ymd(year: i32, month: u32, day: u32) -> String {
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+pub(crate) fn add_cadence_ymd(ymd: &str, unit: &str, interval: i64) -> Result<String, String> {
+    if interval < 1 || interval > 365 {
+        return Err("Repeat interval must be between 1 and 365.".to_string());
+    }
+    let (year, month, day) = ymd_parts(ymd)?;
+    match unit.trim() {
+        "day" | "week" => {
+            let delta = if unit.trim() == "week" {
+                interval * 7
+            } else {
+                interval
+            };
+            let (next_year, next_month, next_day) =
+                civil_from_days(days_from_civil(year, month, day) + delta);
+            Ok(format_ymd(next_year, next_month, next_day))
+        }
+        "month" | "year" => {
+            let added_months = if unit.trim() == "year" {
+                interval * 12
+            } else {
+                interval
+            };
+            let total_months = year as i64 * 12 + (month as i64 - 1) + added_months;
+            let next_year = total_months.div_euclid(12) as i32;
+            let next_month = total_months.rem_euclid(12) as u32 + 1;
+            let next_day = day.min(days_in_month(next_year, next_month));
+            Ok(format_ymd(next_year, next_month, next_day))
+        }
+        _ => Err("Choose a valid repeat frequency.".to_string()),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkBillPaidResult {
+    pub transaction_id: String,
+    pub occurrence_id: String,
+    pub next_due_ymd: String,
+}
+
+struct BillForPayment {
+    name: String,
+    account_id: Option<String>,
+    category_id: Option<String>,
+    merchant: Option<String>,
+    amount_minor: i64,
+    cadence_unit: String,
+    cadence_interval: i64,
+    next_due_ymd: String,
+    is_paused: i64,
+    notes: Option<String>,
+}
+
+pub fn mark_bill_paid(
+    conn: &Connection,
+    device_id: &str,
+    bill_id: &str,
+    paid_at: i64,
+    occurred_at: i64,
+) -> Result<MarkBillPaidResult, String> {
+    if occurred_at < 0 {
+        return Err("Payment date is invalid.".to_string());
+    }
+    let bill = conn
+        .query_row(
+            "SELECT name, account_id, category_id, merchant, amount_minor, cadence_unit, \
+                    cadence_interval, next_due_ymd, is_paused, notes \
+             FROM recurring_bills WHERE id = ?1 AND deleted_at IS NULL",
+            params![bill_id],
+            |row| {
+                Ok(BillForPayment {
+                    name: row.get(0)?,
+                    account_id: row.get(1)?,
+                    category_id: row.get(2)?,
+                    merchant: row.get(3)?,
+                    amount_minor: row.get(4)?,
+                    cadence_unit: row.get(5)?,
+                    cadence_interval: row.get(6)?,
+                    next_due_ymd: row.get(7)?,
+                    is_paused: row.get(8)?,
+                    notes: row.get(9)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| format!("failed to read bill: {error}"))?
+        .ok_or_else(|| "Recurring bill not found.".to_string())?;
+    if bill.is_paused == 1 {
+        return Err("Resume this bill before marking it paid.".to_string());
+    }
+    let account_id = bill
+        .account_id
+        .as_deref()
+        .ok_or_else(|| "Choose an account for this bill before marking it paid.".to_string())?;
+    let currency_code = ensure_account_exists(conn, account_id)
+        .map_err(|_| "The bill account is missing or deleted.".to_string())?;
+    let category_id = bill
+        .category_id
+        .as_deref()
+        .ok_or_else(|| "Choose a category for this bill before marking it paid.".to_string())?;
+    ensure_category_exists(conn, category_id)?;
+
+    let due_ymd = bill.next_due_ymd.clone();
+    let existing_occurrence: Option<(String, String)> = conn
+        .query_row(
+            "SELECT id, state FROM bill_occurrences \
+             WHERE recurring_bill_id = ?1 AND due_ymd = ?2 AND deleted_at IS NULL",
+            params![bill_id, due_ymd],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| format!("failed to read bill occurrence: {error}"))?;
+    if let Some((_, state)) = existing_occurrence.as_ref() {
+        if state == "paid" {
+            return Err("This bill occurrence is already paid.".to_string());
+        }
+        if state == "skipped" {
+            return Err("This bill occurrence was skipped.".to_string());
+        }
+    }
+
+    let next_due_ymd = add_cadence_ymd(
+        &due_ymd,
+        &bill.cadence_unit,
+        bill.cadence_interval,
+    )?;
+    let transaction_id = generate_uuid_v7()?;
+    let had_existing_occurrence = existing_occurrence.is_some();
+    let occurrence_id = match existing_occurrence.as_ref() {
+        Some((id, _)) => id.clone(),
+        None => generate_uuid_v7()?,
+    };
+
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+
+    if !had_existing_occurrence {
+        let mut occurrence = RowValues::new();
+        occurrence.insert("id".to_string(), text_value(&occurrence_id));
+        occurrence.insert("recurring_bill_id".to_string(), text_value(bill_id));
+        occurrence.insert("due_ymd".to_string(), text_value(&due_ymd));
+        occurrence.insert(
+            "expected_amount_minor".to_string(),
+            int_value(bill.amount_minor),
+        );
+        occurrence.insert("state".to_string(), text_value("upcoming"));
+        insert_local_row_raw(&tx, device_id, "bill_occurrences", &occurrence)?;
+    }
+
+    let mut payment = RowValues::new();
+    payment.insert("id".to_string(), text_value(&transaction_id));
+    payment.insert("account_id".to_string(), text_value(account_id));
+    payment.insert("category_id".to_string(), text_value(category_id));
+    payment.insert("kind".to_string(), text_value("expense"));
+    payment.insert("amount_minor".to_string(), int_value(bill.amount_minor));
+    payment.insert("currency_code".to_string(), text_value(&currency_code));
+    payment.insert("occurred_at".to_string(), int_value(occurred_at));
+    payment.insert(
+        "merchant".to_string(),
+        optional_text_value(bill.merchant.clone()),
+    );
+    payment.insert("title".to_string(), text_value(&bill.name));
+    payment.insert(
+        "notes".to_string(),
+        optional_text_value(bill.notes.clone()),
+    );
+    payment.insert("status".to_string(), text_value("cleared"));
+    payment.insert("recurring_bill_id".to_string(), text_value(bill_id));
+    insert_local_row_raw(&tx, device_id, "transactions", &payment)?;
+
+    let mut paid_changes = RowValues::new();
+    paid_changes.insert("state".to_string(), text_value("paid"));
+    paid_changes.insert(
+        "paid_transaction_id".to_string(),
+        text_value(&transaction_id),
+    );
+    paid_changes.insert("paid_at".to_string(), int_value(paid_at));
+    update_local_row_raw(&tx, device_id, "bill_occurrences", &occurrence_id, &paid_changes)?;
+
+    let mut bill_changes = RowValues::new();
+    bill_changes.insert("next_due_ymd".to_string(), text_value(&next_due_ymd));
+    update_local_row_raw(&tx, device_id, "recurring_bills", bill_id, &bill_changes)?;
+
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(MarkBillPaidResult {
+        transaction_id,
+        occurrence_id,
+        next_due_ymd,
+    })
+}
+
+pub fn set_recurring_bill_paused(
+    conn: &Connection,
+    device_id: &str,
+    id: &str,
+    paused: bool,
+) -> Result<UpdateResult, String> {
+    let existing: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT is_paused, updated_hlc FROM recurring_bills WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| format!("failed to read bill: {error}"))?;
+    let (is_paused, updated_hlc) =
+        existing.ok_or_else(|| "Recurring bill not found.".to_string())?;
+    let next = if paused { 1 } else { 0 };
+    if is_paused == next {
+        return Ok(UpdateResult {
+            id: id.to_string(),
+            hlc: updated_hlc,
+            changed_columns: Vec::new(),
+        });
+    }
+    let mut changes = RowValues::new();
+    changes.insert("is_paused".to_string(), int_value(next));
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let outcome = update_local_row_raw(&tx, device_id, "recurring_bills", id, &changes)?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(UpdateResult {
+        id: id.to_string(),
+        hlc: outcome.hlc,
+        changed_columns: outcome.changed_columns,
+    })
+}
+
+pub fn delete_recurring_bill(
+    conn: &Connection,
+    device_id: &str,
+    id: &str,
+) -> Result<SoftDeleteResult, String> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM recurring_bills WHERE id = ?1 AND deleted_at IS NULL",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| format!("failed to read bill: {error}"))?;
+    if exists.is_none() {
+        return Err("Recurring bill not found or already deleted.".to_string());
+    }
+    let deleted_at = now_ms();
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    let occurrence_ids: Vec<String> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT id FROM bill_occurrences WHERE recurring_bill_id = ?1 AND deleted_at IS NULL",
+            )
+            .map_err(|error| format!("failed to read bill occurrences: {error}"))?;
+        let rows = stmt
+            .query_map(params![id], |row| row.get::<_, String>(0))
+            .map_err(|error| format!("failed to read bill occurrences: {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("failed to read bill occurrences: {error}"))?;
+        rows
+    };
+    let mut changes = RowValues::new();
+    changes.insert("deleted_at".to_string(), int_value(deleted_at));
+    let mut deleted_rows = 0usize;
+    for occurrence_id in &occurrence_ids {
+        update_local_row_raw(&tx, device_id, "bill_occurrences", occurrence_id, &changes)?;
+        deleted_rows += 1;
+    }
+    let outcome = update_local_row_raw(&tx, device_id, "recurring_bills", id, &changes)?;
+    deleted_rows += 1;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(SoftDeleteResult {
+        id: id.to_string(),
+        hlc: outcome.hlc,
+        deleted_rows,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BillPaymentTransactionView {
+    pub id: String,
+    pub recurring_bill_id: String,
+    pub title: String,
+    pub amount_minor: i64,
+    pub currency_code: String,
+    pub occurred_at: i64,
+}
+
+pub fn list_bill_payment_transactions(
+    conn: &Connection,
+) -> Result<Vec<BillPaymentTransactionView>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, recurring_bill_id, title, amount_minor, currency_code, occurred_at \
+             FROM transactions \
+             WHERE deleted_at IS NULL AND recurring_bill_id IS NOT NULL \
+             ORDER BY occurred_at ASC, id ASC",
+        )
+        .map_err(|error| format!("failed to prepare bill payments query: {error}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(BillPaymentTransactionView {
+                id: row.get(0)?,
+                recurring_bill_id: row.get(1)?,
+                title: row.get(2)?,
+                amount_minor: row.get(3)?,
+                currency_code: row.get(4)?,
+                occurred_at: row.get(5)?,
+            })
+        })
+        .map_err(|error| format!("failed to query bill payments: {error}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("failed to read bill payments: {error}"))
+}
+
+// ---------------------------------------------------------------------------
 // Overview
 // ---------------------------------------------------------------------------
 
@@ -2387,5 +3051,189 @@ mod tests {
         assert_eq!(delta, deleted_at.map(|v| v.to_string()).unwrap());
         let ledger = list_transactions(&conn, TransactionFilter::default()).expect("list");
         assert!(ledger.rows.is_empty());
+    }
+
+    #[test]
+    fn cadence_dates_clamp_and_roll_across_year() {
+        assert_eq!(add_cadence_ymd("2026-01-31", "month", 1).unwrap(), "2026-02-28");
+        assert_eq!(add_cadence_ymd("2024-01-31", "month", 1).unwrap(), "2024-02-29");
+        assert_eq!(add_cadence_ymd("2026-12-15", "month", 1).unwrap(), "2027-01-15");
+        assert_eq!(add_cadence_ymd("2024-02-28", "day", 1).unwrap(), "2024-02-29");
+        assert_eq!(add_cadence_ymd("2026-12-25", "week", 2).unwrap(), "2027-01-08");
+        assert_eq!(add_cadence_ymd("2024-02-29", "year", 1).unwrap(), "2025-02-28");
+    }
+
+    fn create_test_account(conn: &Connection, device: &str, name: &str) -> String {
+        create_account(
+            conn,
+            device,
+            CreateAccountInput {
+                institution_name: "BPI".to_string(),
+                institution_kind: "bank".to_string(),
+                account_name: name.to_string(),
+                account_type: "checking".to_string(),
+                currency_code: "PHP".to_string(),
+                opening_balance_minor: 100_000,
+                include_in_net_worth: Some(true),
+            },
+        )
+        .expect("create account")
+    }
+
+    #[test]
+    fn transferring_and_editing_accounts_updates_balances_and_soft_deletes() {
+        let conn = setup_conn();
+        let device = "desktop-test";
+        let from_id = create_test_account(&conn, device, "Everyday");
+        let to_id = create_test_account(&conn, device, "Savings");
+
+        let outcome = update_account(
+            &conn,
+            device,
+            &from_id,
+            UpdateAccountInput {
+                institution_name: "BPI".to_string(),
+                institution_kind: "bank".to_string(),
+                account_name: "Everyday checking".to_string(),
+                account_type: "checking".to_string(),
+                currency_code: "PHP".to_string(),
+                opening_balance_minor: 100_000,
+                include_in_net_worth: Some(true),
+            },
+        )
+        .expect("update account");
+        assert_eq!(outcome.changed_columns, vec!["name"]);
+
+        let group_id = create_transfer(
+            &conn,
+            device,
+            CreateTransferInput {
+                from_account_id: from_id.clone(),
+                to_account_id: to_id.clone(),
+                amount_minor: 25_000,
+                occurred_at: 1_700_000_000_000,
+                notes: Some("Move to savings".to_string()),
+            },
+        )
+        .expect("transfer");
+        let legs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM transactions WHERE transfer_group_id = ?1",
+                params![group_id],
+                |row| row.get(0),
+            )
+            .expect("legs");
+        assert_eq!(legs, 2);
+        let accounts = list_accounts(&conn).expect("accounts");
+        let from_balance = accounts.iter().find(|a| a.id == from_id).unwrap().balance_minor;
+        let to_balance = accounts.iter().find(|a| a.id == to_id).unwrap().balance_minor;
+        assert_eq!(from_balance, 75_000);
+        assert_eq!(to_balance, 125_000);
+
+        let wrong_currency = create_account(
+            &conn,
+            device,
+            CreateAccountInput {
+                institution_name: "USD Bank".to_string(),
+                institution_kind: "bank".to_string(),
+                account_name: "USD".to_string(),
+                account_type: "checking".to_string(),
+                currency_code: "USD".to_string(),
+                opening_balance_minor: 0,
+                include_in_net_worth: Some(true),
+            },
+        )
+        .expect("usd account");
+        assert!(create_transfer(
+            &conn,
+            device,
+            CreateTransferInput {
+                from_account_id: from_id.clone(),
+                to_account_id: wrong_currency,
+                amount_minor: 100,
+                occurred_at: 1_700_000_000_000,
+                notes: None,
+            },
+        )
+        .is_err());
+
+        delete_account(&conn, device, &to_id).expect("delete account");
+        let remaining = list_accounts(&conn).expect("accounts after delete");
+        assert!(remaining.iter().all(|account| account.id != to_id));
+        let kept_legs: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM transactions WHERE transfer_group_id = ?1 AND deleted_at IS NULL",
+                params![group_id],
+                |row| row.get(0),
+            )
+            .expect("legs remain");
+        assert_eq!(kept_legs, 2);
+    }
+
+    #[test]
+    fn marking_bill_paid_creates_expense_and_advances_next_due_date() {
+        let conn = setup_conn();
+        let device = "desktop-test";
+        let account_id = create_test_account(&conn, device, "Wallet");
+        let category_id = insert_category(&conn, device, "Utilities", "expense");
+        let bill_id = create_recurring_bill(
+            &conn,
+            device,
+            CreateRecurringBillInput {
+                name: "Electricity".to_string(),
+                account_id: Some(account_id.clone()),
+                category_id: Some(category_id.clone()),
+                merchant: None,
+                amount_minor: 5_000,
+                currency_code: "PHP".to_string(),
+                cadence_unit: "month".to_string(),
+                cadence_interval: Some(1),
+                anchor_date_ymd: "2026-01-31".to_string(),
+                next_due_ymd: "2026-01-31".to_string(),
+                remind_days_before: None,
+                remind_time_hhmm: None,
+                is_auto_pay: None,
+                is_paused: None,
+                notes: None,
+            },
+        )
+        .expect("create bill");
+
+        let paid = mark_bill_paid(&conn, device, &bill_id, 1_700_000_000_000, 1_700_000_000_000)
+            .expect("mark paid");
+        assert_eq!(paid.next_due_ymd, "2026-02-28");
+        let (kind, amount, linked_bill): (String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT kind, amount_minor, recurring_bill_id FROM transactions WHERE id = ?1 AND deleted_at IS NULL",
+                params![paid.transaction_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("payment transaction");
+        assert_eq!(kind, "expense");
+        assert_eq!(amount, 5_000);
+        assert_eq!(linked_bill.as_deref(), Some(bill_id.as_str()));
+        let state: String = conn
+            .query_row(
+                "SELECT state FROM bill_occurrences WHERE id = ?1 AND deleted_at IS NULL",
+                params![paid.occurrence_id],
+                |row| row.get(0),
+            )
+            .expect("occurrence");
+        assert_eq!(state, "paid");
+        let balance = list_accounts(&conn)
+            .expect("accounts")
+            .into_iter()
+            .find(|account| account.id == account_id)
+            .unwrap()
+            .balance_minor;
+        assert_eq!(balance, 95_000);
+
+        set_recurring_bill_paused(&conn, device, &bill_id, true).expect("pause");
+        assert!(mark_bill_paid(&conn, device, &bill_id, 1_700_000_000_000, 1_700_000_000_000).is_err());
+        let payments = list_bill_payment_transactions(&conn).expect("payments");
+        assert_eq!(payments.len(), 1);
+        let deleted = delete_recurring_bill(&conn, device, &bill_id).expect("delete bill");
+        assert_eq!(deleted.deleted_rows, 2);
+        assert!(list_recurring_bills(&conn).expect("bills").is_empty());
     }
 }
