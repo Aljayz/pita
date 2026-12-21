@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildCloudQr,
   isValidSupabasePublishableKey,
+  parseCloudQr,
   SUPABASE_PUBLISHABLE_KEY_PREFIX,
   supabaseConnectionSchema,
   supabasePeerKey,
@@ -99,5 +101,39 @@ describe("Supabase project URL", () => {
     if (!bad.success) {
       expect(bad.error.issues[0]?.message).toContain("Row-Level Security");
     }
+  });
+});
+
+describe("cloud pairing QR", () => {
+  it("round-trips project URL, publishable key and passphrase", () => {
+    const qr = buildCloudQr({
+      projectUrl: "https://abcdefghijklmnopqrst.supabase.co/",
+      publishableKey: VALID_KEY,
+      passphrase: "correct horse battery staple",
+    });
+    expect(parseCloudQr(qr)).toEqual({
+      ok: true,
+      payload: {
+        projectUrl: "https://abcdefghijklmnopqrst.supabase.co",
+        publishableKey: VALID_KEY,
+        passphrase: "correct horse battery staple",
+      },
+    });
+  });
+
+  it("rejects secret keys, weak passphrases and other QR payloads", () => {
+    expect(() =>
+      buildCloudQr({
+        projectUrl: "https://abcdefghijklmnopqrst.supabase.co",
+        publishableKey: "sb_secret_abcdefgh_1234567890",
+        passphrase: "correct horse battery staple",
+      }),
+    ).toThrow(/secret key/i);
+    expect(
+      parseCloudQr(
+        `pita://cloud?v=1&url=${encodeURIComponent("https://abcdefghijklmnopqrst.supabase.co")}&key=${encodeURIComponent(VALID_KEY)}&pass=short`,
+      ).ok,
+    ).toBe(false);
+    expect(parseCloudQr("pita://pair?v=1&endpoint=http://x&secret=abcdefghijklmnop").ok).toBe(false);
   });
 });

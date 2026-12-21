@@ -171,6 +171,133 @@ export const supabaseStoredCredentialsSchema = z.object({
 /** Connection check endpoints: never use GET /rest/v1/ (the OpenAPI root 401s for publishable keys). */
 export const SUPABASE_HEALTH_PATH = "/auth/v1/health";
 
+export const SUPABASE_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const supabaseEmailSchema = z
+  .string()
+  .trim()
+  .max(320, { error: "Email is too long." })
+  .regex(SUPABASE_EMAIL_PATTERN, { error: "Enter a valid email address." });
+
+export const supabasePasswordSchema = z
+  .string()
+  .min(6, { error: "Password must be at least 6 characters." })
+  .max(128, { error: "Password must be at most 128 characters." });
+
+export const SYNC_PASSPHRASE_MIN_LENGTH = 12;
+export const SYNC_PASSPHRASE_MAX_LENGTH = 256;
+
+export const syncPassphraseSchema = z
+  .string()
+  .min(SYNC_PASSPHRASE_MIN_LENGTH, {
+    error: `Sync passphrase must be at least ${SYNC_PASSPHRASE_MIN_LENGTH} characters.`,
+  })
+  .max(SYNC_PASSPHRASE_MAX_LENGTH, {
+    error: `Sync passphrase must be at most ${SYNC_PASSPHRASE_MAX_LENGTH} characters.`,
+  });
+
 export const httpsOriginSchema = httpsUrlSchema;
 
 export type SupabaseStoredCredentials = z.infer<typeof supabaseStoredCredentialsSchema>;
+
+/**
+ * Optional cloud pairing QR payload.
+ *
+ * Format: pita://cloud?v=1&url=<https project URL>&key=<publishable key>&pass=<sync passphrase>
+ * Contains the sync passphrase in plain text: show only while pairing your own phone.
+ */
+export const CLOUD_QR_VERSION = 1;
+
+export interface CloudQrPayload {
+  projectUrl: string;
+  publishableKey: string;
+  passphrase: string;
+}
+
+export type CloudQrParseResult =
+  | { ok: true; payload: CloudQrPayload }
+  | { ok: false; error: string };
+
+function normalizeCloudQrInput(input: {
+  projectUrl: string;
+  publishableKey: string;
+  passphrase: string;
+}): { ok: true; payload: CloudQrPayload } | { ok: false; error: string } {
+  const urlResult = supabaseProjectUrlSchema.safeParse(input.projectUrl);
+  if (!urlResult.success) {
+    return {
+      ok: false,
+      error: urlResult.error.issues[0]?.message ?? "Invalid Supabase project URL.",
+    };
+  }
+  const keyResult = validateSupabasePublishableKey(input.publishableKey);
+  if (!keyResult.ok) return { ok: false, error: keyResult.message };
+  const passphraseResult = syncPassphraseSchema.safeParse(input.passphrase);
+  if (!passphraseResult.success) {
+    return {
+      ok: false,
+      error: passphraseResult.error.issues[0]?.message ?? "Invalid sync passphrase.",
+    };
+  }
+  return {
+    ok: true,
+    payload: {
+      projectUrl: urlResult.data,
+      publishableKey: keyResult.key,
+      passphrase: passphraseResult.data,
+    },
+  };
+}
+
+export function buildCloudQr(input: CloudQrPayload): string {
+  const normalized = normalizeCloudQrInput(input);
+  if (!normalized.ok) throw new RangeError(normalized.error);
+  const { projectUrl, publishableKey, passphrase } = normalized.payload;
+  const qr = `pita://cloud?v=${CLOUD_QR_VERSION}&url=${encodeURIComponent(projectUrl)}&key=${encodeURIComponent(publishableKey)}&pass=${encodeURIComponent(passphrase)}`;
+  if (qr.length > 2300) {
+    throw new RangeError("Cloud pairing settings are too large for one QR code.");
+  }
+  return qr;
+}
+
+function decodeCloudQrPart(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+export function parseCloudQr(input: string): CloudQrParseResult {
+  const raw = input.trim();
+  if (!raw) return { ok: false, error: "QR code is empty." };
+  const match = /^pita:\/\/cloud\/?(?:\?(.*))?$/i.exec(raw);
+  if (!match) return { ok: false, error: "This is not a Pita cloud pairing code." };
+  const query = match[1] ?? "";
+  if (!query) {
+    return { ok: false, error: "Cloud pairing QR code is missing settings." };
+  }
+  const params = new Map<string, string>();
+  for (const pair of query.split("&")) {
+    if (!pair) continue;
+    const separator = pair.indexOf("=");
+    if (separator <= 0) return { ok: false, error: "Cloud pairing QR code is malformed." };
+    const key = decodeCloudQrPart(pair.slice(0, separator));
+    const value = decodeCloudQrPart(pair.slice(separator + 1));
+    if (key === null || value === null) {
+      return { ok: false, error: "Cloud pairing QR code contains invalid encoding." };
+    }
+    params.set(key, value);
+  }
+  const version = params.get("v");
+  if (version !== undefined && version !== String(CLOUD_QR_VERSION)) {
+    return { ok: false, error: "This cloud pairing QR code uses an unsupported version." };
+  }
+  const normalized = normalizeCloudQrInput({
+    projectUrl: params.get("url") ?? "",
+    publishableKey: params.get("key") ?? "",
+    passphrase: params.get("pass") ?? "",
+  });
+  if (!normalized.ok) return { ok: false, error: normalized.error };
+  return normalized;
+}

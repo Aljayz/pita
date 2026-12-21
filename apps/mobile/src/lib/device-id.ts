@@ -5,7 +5,7 @@ const DEVICE_ID_KEY = "pita.device.id";
 const DEVICE_ID_RE = /^[a-z0-9-]{4,64}$/;
 
 const OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
 };
 
 let cachedDeviceId: string | null = null;

@@ -9,6 +9,7 @@
     "ios": "expo run:ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "release:android:apk:local": "bash ./scripts/build-android-release.sh apk",
     "release:android:aab:local": "bash ./scripts/build-android-release.sh aab",
     "release:android:apk": "npx --yes eas-cli@latest build --platform android --profile preview --non-interactive",
@@ -33,6 +34,7 @@
     "expo-image": "58.0.19",
     "expo-image-manipulator": "58.0.16",
     "expo-linking": "58.0.17",
+    "expo-network": "58.0.6",
     "expo-notifications": "~58.1.12",
     "expo-router": "~58.1.1",
     "expo-secure-store": "58.0.4",
@@ -40,6 +42,7 @@
     "expo-sqlite": "~58.0.19",
     "expo-status-bar": "58.0.6",
     "expo-system-ui": "58.0.7",
+    "expo-task-manager": "58.0.16",
     "lucide-react-native": "1.90.0",
     "nativewind": "4.2.7",
     "react": "19.3.0",
@@ -63,6 +66,7 @@
     "babel-plugin-inline-import": "3.0.0",
     "babel-preset-expo": "58.0.29",
     "tailwindcss": "3.4.19",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "5.1.2"
   }
 }

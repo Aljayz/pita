@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from "expo-sqlite";
 import { readCipherVersion } from "@pita/shared-schema";
-import { getOrCreateSqlCipherKey } from "../lib/db-key";
+import { getBackgroundSqlCipherKey, getOrCreateSqlCipherKey } from "../lib/db-key";
 import { openPitaDatabase } from "./client";
 import { ensureDefaultCategories } from "./seed";
 
@@ -13,8 +13,19 @@ export interface DatabaseStartupResult {
   cipherVersion: string;
 }
 
-async function bootDatabase(): Promise<DatabaseStartupResult> {
-  const keyHex = await getOrCreateSqlCipherKey();
+async function bootDatabase(background: boolean): Promise<DatabaseStartupResult> {
+  let keyHex: string;
+  if (background) {
+    const backgroundKey = await getBackgroundSqlCipherKey();
+    if (!backgroundKey) {
+      throw new Error(
+        "Background sync key is not set up. Open Pita and enable sync again.",
+      );
+    }
+    keyHex = backgroundKey;
+  } else {
+    keyHex = await getOrCreateSqlCipherKey();
+  }
   const database = await openPitaDatabase(keyHex);
   const cipherVersion = await readCipherVersion(database);
   if (!cipherVersion) {
@@ -36,12 +47,12 @@ async function bootDatabase(): Promise<DatabaseStartupResult> {
  * run Drizzle migrations before any screen mounts. Repeated calls share one
  * startup promise so a database handle is only opened once.
  */
-export function initializePitaDatabase(): Promise<DatabaseStartupResult> {
+export function initializePitaDatabase(options: { background?: boolean } = {}): Promise<DatabaseStartupResult> {
   if (activeDatabase && activeCipherVersion) {
     return Promise.resolve({ database: activeDatabase, cipherVersion: activeCipherVersion });
   }
   if (!startupPromise) {
-    startupPromise = bootDatabase().catch((error: unknown) => {
+    startupPromise = bootDatabase(options.background === true).catch((error: unknown) => {
       startupPromise = null;
       throw error;
     });

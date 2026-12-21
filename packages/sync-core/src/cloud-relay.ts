@@ -18,7 +18,8 @@ export type CloudRelayErrorCode =
   | "network"
   | "rate_limited"
   | "server"
-  | "invalid_response";
+  | "invalid_response"
+  | "decryption";
 
 export class CloudRelayError extends Error {
   readonly code: CloudRelayErrorCode;
