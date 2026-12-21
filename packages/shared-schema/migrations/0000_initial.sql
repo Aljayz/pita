@@ -237,7 +237,7 @@ CREATE INDEX idx_hlc_changes_seq ON hlc_changes(hlc ASC);
 
 -- Local-only metadata: never emitted into hlc_changes.
 CREATE TABLE sync_cursors (
-  peer_key TEXT PRIMARY KEY, -- e.g. 'tailscale:<device_id>' or optional 'supabase:<project_ref>'
+  peer_key TEXT PRIMARY KEY, -- e.g. 'tailscale:<device_id>'
   last_pulled_hlc TEXT NOT NULL,
   last_pushed_hlc TEXT NOT NULL,
   last_success_at INTEGER,

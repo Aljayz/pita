@@ -1,6 +1,6 @@
 # Pita
 
-Pita is an offline-first personal budget tracker for mobile and desktop. Track banks, e-wallets, accounts, transactions, categories, budgets, recurring bills, and receipts. Data stays encrypted on each device and can sync directly over Tailscale or through an optional user-hosted Supabase relay.
+Pita is an offline-first personal budget tracker for mobile and desktop. Track banks, e-wallets, accounts, transactions, categories, budgets, recurring bills, and receipts. Data stays encrypted on each device and can sync directly with your desktop over Tailscale or your local network.
 
 The project is a pnpm monorepo built with Expo (React Native) for mobile and Tauri v2 (Rust) for desktop.
 
@@ -10,7 +10,7 @@ The project is a pnpm monorepo built with Expo (React Native) for mobile and Tau
 - **Accounts:** Manage banks, e-wallets, cash, and other institutions with custom logos and balances.
 - **Transactions:** Record income, expenses, and transfers with searchable category dropdowns and receipt photos.
 - **Budgets and bills:** Create budgets and recurring bills to track spending and upcoming payments.
-- **Sync:** Start in local-only mode, sync device-to-device over Tailscale, or connect an optional Supabase project that you own.
+- **Sync:** Start in local-only mode or sync device-to-device with your desktop over Tailscale or your local network.
 - **Themes:** Light and dark appearance.
 
 ## Tech Stack
@@ -28,11 +28,9 @@ apps/
   desktop/                Tauri desktop app and Rust sync server
 packages/
   shared-schema/          Shared SQLite schema, migrations, and currency helpers
-  sync-core/              HLC delta sync, conflict handling, and relay adapters
+  sync-core/              HLC delta sync, conflict handling, and media transfer helpers
   validation/             Shared Zod validation schemas
   ui-tokens/              Shared colors, spacing, and design tokens
-supabase/
-  setup.sql               Starter SQL for an optional user-hosted Supabase relay
 ```
 
 ## Prerequisites
@@ -86,13 +84,12 @@ Build a desktop release:
 pnpm release:desktop
 ```
 
-## Optional Sync Setup
+## Sync Setup
 
 Pita works without any external server by default.
 
 - **Local-only:** All data stays on the device.
 - **Tailscale P2P:** The desktop app runs an embedded sync server on port `47821`. Set `PITA_TAILSCALE_BIND` to your Tailscale address, for example `100.x.x.x:47821`.
-- **User-hosted Supabase relay:** Run `supabase/setup.sql` in your own Supabase SQL editor, enable Row Level Security on the created tables, then connect the project from the app's Sync settings. Use only a `sb_publishable_...` key in the app. Never put a `sb_secret_...` key or a service role key in a client.
 
 ### Environment Variables
 
@@ -102,7 +99,7 @@ Pita works without any external server by default.
 | `PITA_SYNC_SECRET` | Desktop | Optional initial pairing secret. A secret is generated and stored if unset. |
 | `TAURI_DEV_HOST` | Desktop | Optional host for Vite development. |
 
-Supabase auth, relay, encryption, and media tests use an offline mock server. No live Supabase project, credentials, or special environment variables are required. Do not commit `.env` files or secrets.
+Do not commit `.env` files or secrets.
 
 ## Scripts
 
@@ -115,7 +112,6 @@ Supabase auth, relay, encryption, and media tests use an offline mock server. No
 | `pnpm release:android:apk` | Build a local Android release APK. |
 | `pnpm release:android:aab` | Build a local Android release AAB. |
 | `pnpm audit:signatures` | Verify package signatures. |
-| `pnpm --filter @pita/sync-core test:supabase-mock` | Run the offline mocked Supabase auth, encrypted relay, and media test. |
 
 ## Development Checks
 

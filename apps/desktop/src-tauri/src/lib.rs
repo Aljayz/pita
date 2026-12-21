@@ -1,4 +1,3 @@
-mod cloud;
 mod commands;
 mod db;
 mod keystore;
@@ -116,8 +115,6 @@ pub fn run() {
             if let Err(error) = sync_server::start_listener(&state, bind) {
                 eprintln!("Pita sync listener did not start: {error}");
             }
-            tauri::async_runtime::spawn(cloud::auto_sync_loop(state.clone()));
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -144,15 +141,7 @@ pub fn run() {
             commands::set_pairing_secret,
             commands::rotate_pairing_secret,
             commands::list_sync_peers,
-            commands::get_media_blob,
-            cloud::cloud_status,
-            cloud::cloud_save_credentials,
-            cloud::cloud_set_passphrase,
-            cloud::cloud_sign_in,
-            cloud::cloud_sign_up,
-            cloud::cloud_sign_out,
-            cloud::cloud_disconnect,
-            cloud::cloud_sync_now
+            commands::get_media_blob
         ])
         .run(tauri::generate_context!())
         .expect("error while running Project Pita desktop");

@@ -97,17 +97,18 @@ describe("sync payload schemas", () => {
         app_version: "0.1.0",
       }).success,
     ).toBe(true);
-    expect(syncModeSchema.safeParse("tailscale_plus_cloud").success).toBe(true);
+    expect(syncModeSchema.safeParse("local_only").success).toBe(true);
+    expect(syncModeSchema.safeParse("tailscale_only").success).toBe(true);
+    expect(syncModeSchema.safeParse("tailscale_plus_cloud").success).toBe(false);
     expect(syncModeSchema.safeParse("lan").success).toBe(false);
   });
 });
 
 describe("peerKeySchema", () => {
-  it("accepts tailscale and supabase peer keys only", () => {
+  it("accepts tailscale peer keys only", () => {
     expect(peerKeySchema.safeParse(`tailscale:${DEVICE}`).success).toBe(true);
-    expect(peerKeySchema.safeParse("supabase:abcdefghijklmnopqrst").success).toBe(true);
+    expect(peerKeySchema.safeParse("supabase:abcdefghijklmnopqrst").success).toBe(false);
     expect(peerKeySchema.safeParse("tailscale:").success).toBe(false);
-    expect(peerKeySchema.safeParse("supabase:").success).toBe(false);
     expect(peerKeySchema.safeParse("http:foo").success).toBe(false);
   });
 });

@@ -14,19 +14,19 @@ import {
 } from "./common";
 
 /**
- * Wire payload schemas shared by the Tailscale P2P listener, the in-app sync
- * engine and optional cloud relays. Field names are snake_case and match
+ * Wire payload schemas shared by the Tailscale P2P listener and the in-app
+ * sync engine. Field names are snake_case and match
  * packages/sync-core/src/wire.ts.
  */
 
-export const syncModeSchema = z.enum(["local_only", "tailscale_only", "tailscale_plus_cloud"]);
+export const syncModeSchema = z.enum(["local_only", "tailscale_only"]);
 
-/** Peer key for sync_cursors: 'tailscale:<device_id>' or 'supabase:<project_ref>'. */
-export const PEER_KEY_PATTERN = /^(?:tailscale:[0-9a-z][0-9a-z-]{0,63}|supabase:[a-z0-9-]{1,64})$/;
+/** Peer key for sync_cursors: 'tailscale:<device_id>'. */
+export const PEER_KEY_PATTERN = /^tailscale:[0-9a-z][0-9a-z-]{0,63}$/;
 export const peerKeySchema = z
   .string()
   .regex(PEER_KEY_PATTERN, {
-    error: "Peer key must be 'tailscale:<device_id>' or 'supabase:<project_ref>'",
+    error: "Peer key must be 'tailscale:<device_id>'",
   });
 
 function isJsonScalar(value: string): boolean {

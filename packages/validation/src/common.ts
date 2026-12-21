@@ -99,21 +99,3 @@ export function requiredText(minLength: number, maxLength: number) {
     .max(maxLength, { error: `Must be at most ${maxLength} characters` });
 }
 
-/** https:// URL (no credentials); used for logo URLs and Supabase project URLs. */
-export const httpsUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine((value) => {
-    try {
-      const url = new URL(value);
-      return (
-        url.protocol === "https:" &&
-        url.username === "" &&
-        url.password === "" &&
-        url.hostname.length > 0
-      );
-    } catch {
-      return false;
-    }
-  }, { error: "Expected an https:// URL without embedded credentials" });
