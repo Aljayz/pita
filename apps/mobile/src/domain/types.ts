@@ -34,6 +34,8 @@ export interface TransactionListItem {
   id: string;
   accountId: string;
   accountName: string;
+  transferPeerAccountId: string | null;
+  transferGroupId: string | null;
   categoryId: string | null;
   categoryName: string | null;
   categoryColor: string | null;
@@ -123,4 +125,141 @@ export interface TransactionSplitInput {
   name: string;
   amountMinor: number;
   categoryId: string | null;
+}
+
+/* Budgets */
+
+export type BudgetPeriodType =
+  | "monthly"
+  | "biweekly"
+  | "weekly"
+  | "quarterly"
+  | "annual"
+  | "custom";
+
+export interface BudgetAllocationView {
+  id: string;
+  budgetId: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor: string;
+  limitMinor: number;
+  alertThresholdPct: number;
+  sortOrder: number;
+  spentMinor: number;
+  previousSpentMinor: number;
+  missingCurrency: boolean;
+}
+
+export interface BudgetView {
+  id: string;
+  name: string;
+  periodType: BudgetPeriodType;
+  startDay: number;
+  currencyCode: string;
+  rolloverEnabled: number;
+  totalLimitMinor: number | null;
+  periodLabel: string;
+  periodStartMs: number;
+  periodEndMs: number;
+  allocations: BudgetAllocationView[];
+}
+
+export interface BudgetAllocationInput {
+  categoryId: string;
+  limitMinor: number;
+  alertThresholdPct: number;
+}
+
+export interface BudgetInput {
+  name: string;
+  periodType: BudgetPeriodType;
+  startDay: number;
+  currencyCode: string;
+  rolloverEnabled: boolean;
+  totalLimitMinor: number | null;
+  allocations: BudgetAllocationInput[];
+}
+
+/* Recurring bills */
+
+export type BillCadenceUnit = "day" | "week" | "month" | "year";
+
+export interface RecurringBillView {
+  id: string;
+  name: string;
+  accountId: string | null;
+  accountName: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  merchant: string | null;
+  amountMinor: number;
+  currencyCode: string;
+  cadenceUnit: BillCadenceUnit;
+  cadenceInterval: number;
+  anchorDateYmd: string;
+  nextDueYmd: string;
+  remindDaysBefore: number;
+  remindTimeHhmm: string;
+  isAutoPay: number;
+  isPaused: number;
+  notes: string | null;
+}
+
+export interface RecurringBillInput {
+  name: string;
+  accountId: string | null;
+  categoryId: string | null;
+  merchant: string | null;
+  amountMinor: number;
+  currencyCode: string;
+  cadenceUnit: BillCadenceUnit;
+  cadenceInterval: number;
+  anchorDateYmd: string;
+  nextDueYmd: string;
+  remindDaysBefore: number;
+  remindTimeHhmm: string;
+  isAutoPay: boolean;
+  isPaused: boolean;
+  notes: string | null;
+}
+
+export interface DuplicateBillPayment {
+  billId: string;
+  billName: string;
+  periodDueYmd: string;
+  transactions: Array<{
+    id: string;
+    title: string;
+    amountMinor: number;
+    currencyCode: string;
+    occurredAt: number;
+  }>;
+}
+
+/* Transfers */
+
+export interface TransferGroupView {
+  groupId: string;
+  outTransactionId: string;
+  inTransactionId: string;
+  fromAccountId: string;
+  fromAccountName: string;
+  toAccountId: string;
+  toAccountName: string;
+  amountMinor: number;
+  currencyCode: string;
+  toAmountMinor: number;
+  toCurrencyCode: string;
+  occurredAt: number;
+  title: string;
+  notes: string | null;
+}
+
+export interface TransferInput {
+  fromAccountId: string;
+  toAccountId: string;
+  amountMinor: number;
+  occurredAt: number;
+  notes: string | null;
 }

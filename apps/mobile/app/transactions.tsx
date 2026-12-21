@@ -34,6 +34,7 @@ import {
   listCategories,
   listTransactionsPage,
 } from "../src/domain/queries";
+import { deleteTransfer } from "../src/domain/transfers";
 import { softDeleteTransaction } from "../src/domain/writes";
 import type {
   AccountSummary,
@@ -61,6 +62,8 @@ function LedgerRow({
 }) {
   const { palette } = useTheme();
   const expense = item.kind === "expense" || item.kind === "transfer_out";
+  const isTransfer =
+    item.kind === "transfer_out" || item.kind === "transfer_in" || Boolean(item.transferGroupId);
   const accentColor = item.categoryColor ?? palette.muted;
   return (
     <View style={{ height: ROW_HEIGHT }} className="flex-row items-center border-b border-line bg-surface pr-2">
@@ -82,7 +85,7 @@ function LedgerRow({
             {item.title}
           </Text>
           <Text className="mt-0.5 text-xs text-muted" numberOfLines={1}>
-            {formatShortDate(item.occurredAt)} · {item.categoryName ?? "Uncategorized"} ·{" "}
+            {formatShortDate(item.occurredAt)} · {isTransfer ? "Transfer" : item.categoryName ?? "Uncategorized"} ·{" "}
             {item.accountName}
           </Text>
           <View className="mt-0.5 flex-row items-center gap-1.5">
@@ -233,7 +236,11 @@ export default function TransactionsScreen() {
 
   const handleEdit = useCallback(
     (item: TransactionListItem) => {
-      router.push(`/transaction-form?id=${item.id}` as Href);
+      if (item.transferGroupId) {
+        router.push(`/transfer-form?id=${item.transferGroupId}` as Href);
+      } else {
+        router.push(`/transaction-form?id=${item.id}` as Href);
+      }
     },
     [router],
   );
@@ -245,16 +252,23 @@ export default function TransactionsScreen() {
 
   const handleDelete = useCallback(
     (item: TransactionListItem) => {
+      const transferGroupId = item.transferGroupId;
+      const isTransfer = Boolean(transferGroupId) || item.kind === "transfer_out" || item.kind === "transfer_in";
       Alert.alert(
-        "Delete transaction?",
-        `"${item.title}" will be removed. The change syncs to your other devices.`,
+        isTransfer ? "Delete transfer?" : "Delete transaction?",
+        isTransfer
+          ? "Both sides of this transfer will be removed. The change syncs to your other devices."
+          : `"${item.title}" will be removed. The change syncs to your other devices.`,
         [
           { text: "Cancel", style: "cancel" },
           {
             text: "Delete",
             style: "destructive",
             onPress: () => {
-              void softDeleteTransaction(item.id)
+              const action = isTransfer && transferGroupId
+                ? deleteTransfer(transferGroupId)
+                : softDeleteTransaction(item.id);
+              void action
                 .then(() => {
                   loadFirstPage();
                 })
